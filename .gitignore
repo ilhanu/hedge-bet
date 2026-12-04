@@ -1,2 +1,17 @@
 /node_modules/
 /.lab/
+
+# Local credentials and signing material. Keep public examples scrubbed.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id.json
+*-keypair.json
+*-wallet.json
+/credentials/
+/secrets/
+/gh-token/
