@@ -411,4 +411,9 @@ Improve the user-facing workflow first through the backend API/CLI: human-readab
     - It has a table of where each part executes, pass criteria, and evidence and reporting rules.
     - `AGENTS.md` "Start here" now requires the plan every session and states the boundary: transactions on Solana devnet with test collateral, Phoenix paper only, no mainnet.
     - `app/package.json` `npm run e2e` pointed to a missing `e2e/run.mjs`. It now runs `node --test e2e/journey.e2e.cjs`.
-    - **Near-cutoff failure recurred:** the first `npm run e2e` run failed 4/11 (journeys 1, 2, 3, 10) at about 21:28–21:30 UTC, just before the 21:30 close. The same suite passed 11/11 immediately after, at 21:29:52–21:30:37. A likely contributor: quote expiry is capped at the last-entry time (T−90 s), so quotes near the cutoff have short lifetimes, and the ticket's under-2.5 s auto-refresh can repeat. Not yet confirmed. A traced run before a close is scheduled.
+    - **Near-cutoff failure recurred:** the first `npm run e2e` run failed 4/11 (journeys 1, 2, 3, 10) at about 21:28–21:30 UTC, just before the 21:30 close. The same suite passed 11/11 immediately after, at 21:29:52–21:30:37. A likely contributor: quote expiry is capped at the last-entry time (T−90 s), so quotes near the cutoff have short lifetimes, and the ticket's under-2.5 s auto-refresh can repeat. Not yet confirmed.
+    - **Traced runs:**
+      - Before 21:45 (started 21:42:11, T−169 s): 10/11. Journey 10 (size beyond the book) failed at 21:42:47 (T−133 s). The only quote response in its window was a normal default-size quote; the 45 SOL "insufficient depth" refusal never arrived, and only responses were logged.
+      - Before 22:00 (started 21:57:11, T−169 s), now also logging request bodies: 11/11. Journey 10 sent 4500 lots, got the refusal, then quoted 3900 lots as expected.
+      - Journey 10 alone, outside the window: 5/5.
+      - Open question: in the failing case, was the 45 SOL request never sent (the typed size lost), or sent and never answered? The request-body trace (`E2E_TRACE=1`) will tell the next time it fails.
