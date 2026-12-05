@@ -1,0 +1,15 @@
+<!-- @dsCard group="Status" height=372 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Notice — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'hb-col'},
+ h(H.Notice,{tone:'warn',title:'Quote expires in 30s',action:{label:'Get a new quote',icon:'refresh'}},'If it expires, the next quote may default to the 14:30 UTC market.'),
+ h(H.Notice,{tone:'danger',title:'Not enough pool depth for 2.5 SOL',action:{label:'Reduce size to 1.8 SOL'}},'The hedge cannot meet your 80% coverage floor within your 15 mUSDC premium cap.'),
+ h(H.Notice,{tone:'info',title:'Awaiting resolution'},'The hedge stopped trading at 14:14 UTC. The perp stays open; it does not expire with the hedge.')));
+</script>
+</body>
+</html>

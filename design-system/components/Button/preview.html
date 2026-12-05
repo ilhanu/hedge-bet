@@ -1,0 +1,14 @@
+<!-- @dsCard group="Actions" height=150 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Button — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'hb-col'},
+ h('div',{className:'hb-row'}, h(H.Button,{variant:'primary',icon:'shield'},'Review hedged position'), h(H.Button,null,'Get a new quote'), h(H.Button,{variant:'quiet'},'Details')),
+ h('div',{className:'hb-row',style:{alignItems:'flex-start'}}, h(H.Button,{variant:'primary',disabledReason:'Quote expired. Get a new quote to continue.'},'Approve in wallet'), h(H.Button,{variant:'danger',size:'sm'},'Exit perp only'))));
+</script>
+</body>
+</html>

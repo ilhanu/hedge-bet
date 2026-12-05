@@ -1,0 +1,14 @@
+<!-- @dsCard group="Markets" height=496 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>MarketCard — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'hb-grid2'},
+ h(H.MarketCard,{selected:true,onSelect:function(){},market:{title:'SOL below $212.00 at 14:15 UTC',rule:'SOL/USD strictly below $212.00 at 14:15:00 UTC. NO includes equality.',source:'Pyth SOL/USD, last update at or before T',observation:'14:15:00 UTC',cutoff:'14:14:00 UTC',depthOk:true,depthFor:'1.0 SOL',termsVersion:'v3',resolver:'manual, reviewed'}}),
+ h(H.MarketCard,{onSelect:function(){},market:{title:'SOL below $209.50 at 14:30 UTC',rule:'SOL/USD strictly below $209.50 at 14:30:00 UTC.',source:'Not published',observation:'14:30:00 UTC',cutoff:'14:29:00 UTC',depthOk:false,depthFor:'1.0 SOL',eligible:false,reason:'Settlement source is not published, so the terms cannot be reviewed.'}})));
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<!-- @dsCard group="Trade" height=150 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>AmountField — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'hb-grid2'},
+ h(H.AmountField,{label:'Perp size',unit:'SOL',value:'1.00',onChange:function(){},hint:'10 lots · fills at ≤ $211.62 on the current book'}),
+ h(H.AmountField,{label:'Max hedge premium',unit:'mUSDC',value:'15.00',onChange:function(){},hint:'The most the hedge may cost, including the pool fee'}),
+ h(H.AmountField,{label:'Coverage target',unit:'%',value:'80',onChange:function(){},error:'Pool depth allows 64% at this premium. Raise the cap or reduce size.'})));
+</script>
+</body>
+</html>

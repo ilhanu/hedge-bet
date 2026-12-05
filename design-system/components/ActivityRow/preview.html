@@ -1,0 +1,15 @@
+<!-- @dsCard group="Positions" height=300 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>ActivityRow — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{style:{border:'1px solid var(--line)',borderRadius:'var(--radius-lg)',overflow:'hidden'}},
+ h(H.ActivityRow,{time:'14:10:31',action:'Opened long 1.00 SOL · bought YES',status:'Verified',tone:'hedge',signature:'5Kq3vFixtureSig1111111111111111111111111111111111111119fTx',cluster:'devnet',fee:'0.000005 SOL',legs:[{mode:'paper',value:1,unit:'SOL-PERP'},{mode:'devnet',value:-12.48,unit:'mUSDC',decimals:6},{mode:'devnet',value:41.3,unit:'YES'}]}),
+ h(H.ActivityRow,{time:'14:11:42',action:'Sell hedge',status:'Submission unknown',tone:'warn',signature:'3PzrFixtureSig2222222222222222222222222222222222222222aQ1m',cluster:'devnet',guidance:'Check status on this intent before doing anything else.'}),
+ h(H.ActivityRow,{time:'14:09:12',action:'Open hedged position',status:'Rejected in wallet',legs:[],guidance:'Nothing was sent.'})));
+</script>
+</body>
+</html>

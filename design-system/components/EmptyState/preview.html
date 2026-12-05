@@ -1,0 +1,12 @@
+<!-- @dsCard group="Markets" height=344 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>EmptyState — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(H.EmptyState,{title:'No eligible SOL hedge right now',action:{label:'Check again',icon:'refresh'}},'Every open 15-minute market is either unreviewed, too thin for your size, or past its last entry time. The next reviewed market is seeded before 14:30 UTC.'));
+</script>
+</body>
+</html>

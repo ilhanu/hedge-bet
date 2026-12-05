@@ -1,0 +1,12 @@
+<!-- @dsCard group="Status" height=232 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>ModeBanner — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'hb-col'}, h(H.ModeBanner,{mode:'mixed'}), h('div',{className:'hb-grid2'}, h(H.ModeBanner,{mode:'fixture'}), h(H.ModeBanner,{mode:'paired'}))));
+</script>
+</body>
+</html>

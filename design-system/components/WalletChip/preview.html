@@ -1,0 +1,14 @@
+<!-- @dsCard group="Execution" height=126 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>WalletChip — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'hb-col'},
+ h('div',{className:'hb-row'}, h(H.WalletChip,{address:'HbFx7ure11111111111111111111111111111111Demo',cluster:'devnet',session:'signed-in'}), h(H.WalletChip,{address:'HbFx7ure11111111111111111111111111111111Demo',cluster:'devnet',session:'expired'})),
+ h('div',{className:'hb-row'}, h(H.WalletChip,{address:'HbFx7ure11111111111111111111111111111111Demo',cluster:'mainnet',mismatch:true}), h(H.WalletChip,{}))));
+</script>
+</body>
+</html>

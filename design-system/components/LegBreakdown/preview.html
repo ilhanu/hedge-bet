@@ -1,0 +1,15 @@
+<!-- @dsCard group="Trade" height=652 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>LegBreakdown — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(H.LegBreakdown,{legs:[
+ {kind:'perp',mode:'paper',title:'Long 1.00 SOL-PERP · Phoenix',rows:[{label:'Expected fill price',value:211.48,unit:'USD',kind:'paper'},{label:'Worst fill (full 10 lots or nothing)',value:211.62,unit:'USD',kind:'paper'},{label:'Taker fee',value:0.11,unit:'USD',kind:'paper'}]},
+ {kind:'hedge',mode:'devnet',title:'Buy YES · SOL below $212.00 at 14:15 UTC',rows:[{label:'Premium (incl. pool fee)',value:12.48,unit:'mUSDC',kind:'projected',decimals:6},{label:'YES tokens',value:41.3,unit:'YES',kind:'projected'},{label:'Minimum YES tokens',value:40.12,unit:'YES',kind:'minimum',note:'Slippage limit 3%. Below this, the swap fails and nothing is bought.'},{label:'Network fee',value:0.000005,unit:'SOL',kind:'projected',decimals:6},{label:'Token account rent',value:0.00203928,unit:'SOL',kind:'projected',decimals:8,note:'Only if you have no YES account for this market yet.'}]}],
+ totals:[{label:'mUSDC',value:15,unit:'mUSDC',kind:'maximum'},{label:'SOL',value:0.002045,unit:'SOL',kind:'maximum',decimals:6}]}));
+</script>
+</body>
+</html>

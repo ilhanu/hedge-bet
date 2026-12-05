@@ -1,0 +1,16 @@
+<!-- @dsCard group="Foundations" height=152 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Amount — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'hb-col',style:{gap:8}},
+ h('div',null,'Observed: ',h(H.Amount,{value:-12.48,unit:'mUSDC',decimals:6,signed:true})),
+ h('div',null,'Projected: ',h(H.Amount,{value:41.3,unit:'YES',kind:'projected'})),
+ h('div',null,'Minimum: ',h(H.Amount,{value:40.12,unit:'YES',kind:'minimum'})),
+ h('div',null,'Paper: ',h(H.Amount,{value:16.27,unit:'USD',kind:'paper',signed:true}))));
+</script>
+</body>
+</html>

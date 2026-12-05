@@ -1,0 +1,14 @@
+<!-- @dsCard group="Positions" height=660 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>PositionCard — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'hb-col'},
+ h(H.PositionCard,{position:{side:'long',status:'open',market:'Hedged with YES · SOL below $212.00 at 14:15 UTC',perp:{lots:10,size:'1.00 SOL',pnl:4.12},hedge:{tokens:41.3,outcome:'YES',payout:41.3},evidenceAt:'slot 402,118,905 · 14:10:31 UTC',actions:[{label:'Close both',variant:'primary'},{label:'Exit perp only',variant:'danger'}]}}),
+ h(H.PositionCard,{position:{side:'long',status:'hedge-only',market:'Hedged with YES · SOL below $212.00 at 14:15 UTC',perp:{lots:0},hedge:{tokens:41.3,outcome:'YES',payout:41.3},evidenceAt:'slot 402,119,602 · 14:13:58 UTC',warning:{title:'Perp was liquidated at 14:13:20 UTC',body:'Your hedge is still open and is a separate position. It can be sold until 14:14:00 UTC or held to resolution.'},actions:[{label:'Sell hedge',variant:'secondary'},{label:'Hold to resolution',variant:'quiet'}]}})));
+</script>
+</body>
+</html>

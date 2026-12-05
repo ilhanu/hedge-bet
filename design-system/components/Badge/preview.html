@@ -1,0 +1,14 @@
+<!-- @dsCard group="Status" height=92 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Badge — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'hb-col'},
+ h('div',{className:'hb-row'}, h(H.Badge,{tone:'long'},'Long'), h(H.Badge,{tone:'short'},'Short'), h(H.Badge,{tone:'neutral',icon:false},'YES · below strike'), h(H.Badge,{tone:'hedge'},'Verified')),
+ h('div',{className:'hb-row'}, h(H.Badge,{tone:'paper',icon:false},'Paper'), h(H.Badge,{tone:'devnet',icon:false},'devnet'), h(H.Badge,{tone:'warn'},'Awaiting resolution'), h(H.Badge,{tone:'danger'},'Liquidated'))));
+</script>
+</body>
+</html>

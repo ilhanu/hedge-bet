@@ -1,0 +1,15 @@
+<!-- @dsCard group="Trade" height=290 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>ScenarioGrid — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(H.ScenarioGrid,{scenarios:[
+ {title:'SOL ends below $212.00',note:'YES pays 1 mUSDC per token at resolution.',perp:-31.4,hedge:28.82},
+ {title:'SOL ends at or above $212.00',note:'Hedge expires worthless; premium is spent.',perp:18.2,hedge:-12.48},
+ {title:'Perp liquidated before 14:15',tone:'danger',note:'The hedge stays a separate position and pays only if the event occurs. It does not stop liquidation.',perp:-96.0,hedge:'0 to +28.82'}]}));
+</script>
+</body>
+</html>

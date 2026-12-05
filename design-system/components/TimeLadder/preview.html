@@ -1,0 +1,12 @@
+<!-- @dsCard group="Markets" height=150 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>TimeLadder — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render((function(){var now=Date.UTC(2026,11,5,14,9,50),m=60000;return h(H.TimeLadder,{now:now,events:[{key:'quote',label:'Quote expires',at:now+30000},{key:'entry',label:'Last entry',at:now+3*m+10000},{key:'cutoff',label:'Trading cutoff',at:now+4*m+10000},{key:'observation',label:'Observation',at:now+5*m+10000}]});})());
+</script>
+</body>
+</html>

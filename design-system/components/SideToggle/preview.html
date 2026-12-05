@@ -1,0 +1,12 @@
+<!-- @dsCard group="Trade" height=80 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>SideToggle — preview</title></head>
+<body>
+<div id="root" class="hb-pad"></div>
+<script>
+  var H = window.HedgeBet, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render((function(){function D(){var s=React.useState('long');return h('div',{className:'hb-row'},h(H.SideToggle,{value:s[0],onChange:s[1]}),h('span',{className:'hb-caption'},s[0]==='long'?'Hedge buys YES: pays if SOL ends below the strike.':'Hedge buys NO: pays if SOL ends at or above the strike.'));}return h(D);})());
+</script>
+</body>
+</html>
