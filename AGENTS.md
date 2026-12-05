@@ -4,6 +4,9 @@ Ilhan wants the agent to operate the dedicated devnet test wallet for backend it
 
 ## Start here each session
 
+**Where things execute:** every real transaction is on **Solana devnet (a test network) with test collateral only**. The Phoenix perp is **paper trading only**: live market data, no orders placed. No mainnet writes.
+
+0. **Run the [backend testing plan](docs/testing-plan.md) every session, tiers 0–6 in order.** Report each tier as passed, failed (with output) or not run (with the reason). Devnet transactions in Tier 5 need Ilhan's explicit approval of the exact simulated transaction; never approve on his behalf.
 1. Read the [project brief](README.md) for product decisions and the [backend toolbox](docs/backend-toolbox.md) for commands, data sources and funding receipts. Use the **solana-dev** skill for program and transaction work.
 2. Run `npm test`, `node scripts/lab.cjs replay`, and `python3 scripts/devnet-wallet.py check` from this folder. Require the exact funded address, `restored: true`, and `verified: true`. Stop on a mismatch. Do **not** create, replace, export, clean or delete the signer or its browser profile.
 3. For each experiment retain the config, cluster, timestamp, market identity, source slots, quote and result. Keep local observations in the private gitignored journal, not in telemetry or a public repo. Record failures as failures. No mainnet/test-money P&L aggregation.

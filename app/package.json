@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc --noEmit -p . && vite build",
     "serve": "node ../scripts/serve-fixture-app.cjs",
-    "e2e": "node e2e/run.mjs"
+    "e2e": "node --test e2e/journey.e2e.cjs"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "5.3.0",

@@ -398,3 +398,17 @@ Improve the user-facing workflow first through the backend API/CLI: human-readab
       - Not reproduced since. The API quotes at every offset from T−200 s to T−60 s (fixture clock). The UI quotes at T−130 s with server and browser clocks pinned. One page in the real window at 20:57:40 UTC was live and quoted.
       - A full traced run (`E2E_TRACE=1`) that started at 20:58:14 UTC (T−106 s) and crossed the cutoff passed 11/11.
       - T−150 s to T−106 s has not been traced under the full suite. Rerun `E2E_TRACE=1` starting at about T−170 s if it recurs.
+
+98. **Backend testing plan and agent hand-off (Dec 5).** Ilhan asked for a committed backend testing plan that the agent will run, stating clearly that transacting is on a test network and Phoenix is paper.
+    - `docs/testing-plan.md` defines tiers 0–6:
+      - 0: preflight and wallet check;
+      - 1: offline and unit;
+      - 2: fixture app and API;
+      - 3: local paired atomicity;
+      - 4: Phoenix paper with live data and no orders;
+      - 5: devnet hedge acceptance, with simulate → exact approval → sign → recover → finalized deltas, plus negative cases;
+      - 6: real-time feed.
+    - It has a table of where each part executes, pass criteria, and evidence and reporting rules.
+    - `AGENTS.md` "Start here" now requires the plan every session and states the boundary: transactions on Solana devnet with test collateral, Phoenix paper only, no mainnet.
+    - `app/package.json` `npm run e2e` pointed to a missing `e2e/run.mjs`. It now runs `node --test e2e/journey.e2e.cjs`.
+    - **Near-cutoff failure recurred:** the first `npm run e2e` run failed 4/11 (journeys 1, 2, 3, 10) at about 21:28–21:30 UTC, just before the 21:30 close. The same suite passed 11/11 immediately after, at 21:29:52–21:30:37. A likely contributor: quote expiry is capped at the last-entry time (T−90 s), so quotes near the cutoff have short lifetimes, and the ticket's under-2.5 s auto-refresh can repeat. Not yet confirmed. A traced run before a close is scheduled.
