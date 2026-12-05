@@ -394,3 +394,7 @@ Improve the user-facing workflow first through the backend API/CLI: human-readab
       - New browser journey: the slot advances while live; with the stream blocked the app shows "Reconnecting · polling" and positions keep updating; after unblocking it is Live again.
       - The open journey checks that the position split matches the ticket's.
       - Screenshots checked on desktop (Night) and at 390 px (Day): no page errors, no horizontal overflow.
+    - **Near-cutoff browser failure (open).** One full run this batch failed 3/11. Its journeys ran between about T−150 s and T−90 s before the 20:45 round closed, the same window as the run recorded in checkpoint 96, and the failing journeys waited for a quote that never appeared.
+      - Not reproduced since. The API quotes at every offset from T−200 s to T−60 s (fixture clock). The UI quotes at T−130 s with server and browser clocks pinned. One page in the real window at 20:57:40 UTC was live and quoted.
+      - A full traced run (`E2E_TRACE=1`) that started at 20:58:14 UTC (T−106 s) and crossed the cutoff passed 11/11.
+      - T−150 s to T−106 s has not been traced under the full suite. Rerun `E2E_TRACE=1` starting at about T−170 s if it recurs.
