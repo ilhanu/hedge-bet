@@ -195,8 +195,10 @@ function Summary({ quote: q, stale }: { quote: Quote; stale: boolean }) {
 // Where the money goes: perp margin + fee (paper USD) and the hedge premium (mUSDC into the prediction market).
 // Treats 1 mUSDC as $1 for the split only; each leg keeps its own unit.
 export function allocation(q: Quote) {
-  const p = q.perp, margin = p.notionalUsd / p.leverage, fee = p.entryFeeUsd as number, hedge = micro(q.hedge.premiumMicro);
-  const total = margin + fee + hedge;
+  // Round each part to cents first so the numbers on screen add up.
+  const cents = (x: number) => Math.round(x * 100) / 100;
+  const p = q.perp, margin = cents(p.notionalUsd / p.leverage), fee = cents(p.entryFeeUsd), hedge = cents(micro(q.hedge.premiumMicro));
+  const total = cents(margin + fee + hedge);
   return { margin, fee, hedge, total, notional: p.notionalUsd as number, leverage: p.leverage as number, size: p.quantityBase as number,
     perpShare: (margin + fee) / total, hedgeShare: hedge / total };
 }

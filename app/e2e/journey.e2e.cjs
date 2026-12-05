@@ -30,7 +30,6 @@ test.before(async () => {
 });
 test.after(async () => { await browser?.close(); server?.kill(); });
 test.beforeEach(() => control(RESET));
-});
 
 async function freshPage() {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
@@ -83,14 +82,16 @@ test('open, verify, then exit both legs; never "closed" while a leg has exposure
   const num = async id => Number((await page.getByTestId(id).innerText()).split('\n')[0].replace(/[^\d.]/g, ''));
   const [perpIn, hedgeIn, totalIn] = [await num('alloc-perp'), await num('alloc-hedge'), await num('alloc-total')];
   assert.ok(perpIn > 0 && hedgeIn > 0, 'both legs get money');
-  assert.ok(Math.abs(perpIn + hedgeIn - totalIn) <= 0.011, `split ${perpIn} + ${hedgeIn} = ${totalIn}`);
+  assert.ok(Math.abs(perpIn + hedgeIn - totalIn) < 0.005, `split ${perpIn} + ${hedgeIn} = ${totalIn}`);
+  const [, mg, fe] = (await page.getByTestId('allocation').innerText()).match(/\$([\d,.]+) margin .* \+ \$([\d,.]+) fee/);
+  assert.ok(Math.abs(Number(mg.replace(/,/g, '')) + Number(fe) - perpIn) < 0.005, `perp ${mg} + ${fe} = ${perpIn}`);
   assert.match(await page.getByTestId('quote').innerText(), new RegExp(`Hedge costs ${hedgeIn.toFixed(2).replace('.', '\\.')} mUSDC`));
   await page.getByTestId('details').locator('summary').click();
   assert.match(await page.getByTestId('details').innerText(), /Exactly at the strike \(equality is NO\)/);
   await page.getByTestId('review').click();
   await waitState(page, 'awaiting-signature');
   assert.match(await page.getByTestId('equality-rule').innerText(), /Exactly \$[\d,.]+ does not pay/);
-  assert.match(await page.getByTestId('review-perp').innerText(), /margin at 5x|margin at 3x/);
+  assert.match(await page.getByTestId('review-perp').innerText(), /margin at 3x \+ \$[\d.]+ fee/);
   await shot(page, '03-review');
   await page.getByTestId('approve').click();
   await page.getByTestId('wallet-sheet').waitFor();

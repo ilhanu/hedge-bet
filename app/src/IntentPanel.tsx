@@ -57,7 +57,7 @@ export function IntentPanel({ flow, wallet, onRequote, onViewPosition }: {
               {it.quote.market.terms && <li data-testid="equality-rule"><Icon name="info" size={14} />{it.quote.market.outcome === 'yes'
                 ? <>It pays if SOL ends below {usd(it.quote.market.terms.strikeUsd)}. Exactly {usd(it.quote.market.terms.strikeUsd)} does not pay.</>
                 : <>It pays if SOL ends at or above {usd(it.quote.market.terms.strikeUsd)}. Exactly {usd(it.quote.market.terms.strikeUsd)} pays.</>}</li>}
-              {it.quote.perp && <li data-testid="review-perp"><Icon name="info" size={14} />Your {fmt(it.quote.perp.quantityBase)} SOL {it.quote.perp.side} uses <strong>{usd(it.quote.perp.notionalUsd / it.quote.perp.leverage)}</strong> margin at {it.quote.perp.leverage}x + {usd(it.quote.perp.entryFeeUsd)} fee. It opens as a paper trade after this confirms; this wallet approval pays only the hedge.</li>}
+              {it.quote.perp && <li data-testid="review-perp"><Icon name="info" size={14} />Your {fmt(it.quote.perp.quantityBase)} SOL {it.quote.perp.side} uses <strong>{usd(Math.round(it.quote.perp.notionalUsd / it.quote.perp.leverage * 100) / 100)}</strong> margin at {it.quote.perp.leverage}x + {usd(it.quote.perp.entryFeeUsd)} fee. It opens as a paper trade after this confirms; this wallet approval pays only the hedge.</li>}
             </>) : (<>
               <li><Icon name="arrow-down" size={14} />You hand back <strong>{fmt(micro(it.fields.amountInMicro), 4)} {outcome}</strong> tokens</li>
               <li><Icon name="arrow-up" size={14} />You get at least <strong>{fmt(micro(it.fields.minOutputMicro))} mUSDC</strong></li>
