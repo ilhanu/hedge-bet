@@ -377,3 +377,20 @@ Improve the user-facing workflow first through the backend API/CLI: human-readab
       - Pinning the fixture clock 80 s and 93 s before a boundary did not reproduce it for journeys 1–4. Journeys 6 and 10 can't be pinned that way, because they compute times from the wall clock.
       - Recorded as an open, unexplained failure. A likely next step is to make every journey's clock fixture-relative and run it across the entry cutoff.
     - **Correction.** Commit 8a66de5 left a stray line in `app/e2e/journey.e2e.cjs` when the clock-pinning diagnostic was removed, so that file did not parse. The 10/10 runs above were before the removal. The next commit fixes it. It also rounds the margin, fee and hedge to cents before summing, so the perp row now adds up ($70.37 + $0.11 had shown $70.47). The open journey checks both sums to under half a cent. After the fix: 2 consecutive full runs at 10/10.
+
+97. **Live positions with the money split (fixture app, Dec 5).** Ilhan asked to show the split on the positions page too and to make sure every RPC call needed to keep it real-time is in place.
+    - **Money per position.** Each position card has a "Money in → worth now" box: a split bar plus In / Now / Change per leg.
+      - **Perp:** margin + entry fee in; now = margin + price P&L at the mark, or in + realized paper P&L once closed.
+      - **Hedge:** premium in; now = sell value before expiry, payout after resolution, or proceeds once sold or claimed. While awaiting the resolver it shows "—", not 0.
+      - The server computes this as `position.money`. Units stay separate. On phones each leg stacks into labelled rows.
+    - **Live stream.** `GET /v1/stream` sends server-sent events read via `fetch`, so the bearer token stays in a header.
+      - About once a second it pushes markets, the mark price, and the wallet's positions and intents, stamped with clock and slot (`position.asOf` names each field's source).
+      - The session is re-checked on every tick: sign-out sends `session-ended`. Streams are capped at 4 per wallet and 32 in total.
+      - The app uses the stream when connected, and polls (3 s / 2 s) while reconnecting with 1–8 s backoff. A chip shows Live / Reconnecting · polling, the slot and the data age, and turns red after 5 s.
+    - **RPC map.** `docs/realtime-rpc.md` maps every live field to its devnet source and RPC/websocket call (`accountSubscribe`, `signatureSubscribe`, `slotSubscribe`, plus `getMultipleAccounts` / `getSignatureStatuses` / `getSignaturesForAddress` resyncs). It names the module that already makes each call and the gaps. In fixture mode no network call is made; wiring a real `live-feed` module is the stated next step.
+    - **Test fix.** The after-expiry journey now reads the position's own settle time. Inside the last 90 s before a round closes, the trade routes to the following round, so assuming "the next quarter-hour" was wrong there.
+    - **Verification:** 204 node tests passed. App type-check and build clean. 11/11 browser journeys passed.
+      - New API test: an anonymous stream gets markets only; the owner's stream gets positions with the split (margin = notional ÷ leverage; hedge in = the signed premium); the per-wallet cap gives 429; sign-out ends both open streams.
+      - New browser journey: the slot advances while live; with the stream blocked the app shows "Reconnecting · polling" and positions keep updating; after unblocking it is Live again.
+      - The open journey checks that the position split matches the ticket's.
+      - Screenshots checked on desktop (Night) and at 390 px (Day): no page errors, no horizontal overflow.

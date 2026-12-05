@@ -58,6 +58,7 @@ export function Positions({ positions, loading, serverNow, onReviewQuote, onRefr
                 : toExpiry > 0 && p.exposure.hedge ? { title: `Settles in ${countdown(toExpiry)}`, body: `${outcome} pays ${fmt(micro(p.hedge.tokensMicro), 2)} mUSDC if ${outcome === 'YES' ? p.terms.yesMeans : p.terms.noMeans}. It does not prevent liquidation at ~${usd(p.perp.liquidationEstimateUsd)}.` } : undefined,
               warningTone: 'warn', actions,
             }} />
+            <MoneySplit p={p} serverNow={serverNow} />
             {xq?.state === 'unavailable' && <Notice tone="warn" title="Exit unavailable">{xq.message}</Notice>}
             {xq?.state === 'quoted' && (
               <div className="hb-card app-col" data-testid="exit-quote">
@@ -82,6 +83,51 @@ export function Positions({ positions, loading, serverNow, onReviewQuote, onRefr
           </div>
         );
       })}
+    </div>
+  );
+}
+
+const signed = (n: number, f: (x: number) => string) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${f(Math.abs(n))}`;
+const NOW_LABEL: Record<string, string> = {
+  mark: 'at the current price', closed: 'closed', 'not-filled': 'not filled',
+  'sell-value': 'if sold now', payout: 'payout after resolution', 'awaiting-resolution': 'awaiting the resolver', sold: 'sold', claimed: 'claimed',
+};
+
+// Money in per leg, and what each leg is worth now. Units stay separate: paper USD for the perp, mUSDC for the hedge.
+function MoneySplit({ p, serverNow }: { p: Position; serverNow: number }) {
+  const m = p.money, hedgeIn = micro(m.hedge.inMicro), hedgeNow = m.hedge.nowMicro === null ? null : micro(m.hedge.nowMicro);
+  const total = m.perp.inUsd + hedgeIn, perpShare = total ? m.perp.inUsd / total : 0, hedgeShare = total ? hedgeIn / total : 0;
+  const pct = (x: number) => (x > 0 && x < 0.001 ? '<0.1%' : `${fmt(x * 100, x < 0.1 ? 1 : 0)}%`);
+  const age = Math.max(0, serverNow - p.asOf.atMs);
+  return (
+    <div className="app-alloc app-split" data-testid="money-split">
+      <div className="app-row app-between">
+        <span className="app-alloc-title">Money in → worth now</span>
+        <span className="hb-caption hb-num" data-testid="as-of" title={Object.entries(p.asOf.sources).map(([k, v]) => `${k}: ${v}`).join('\n')}>
+          slot {p.asOf.slot.toLocaleString('en-US')} · {age < 1500 ? 'just now' : `${Math.round(age / 1000)}s ago`}
+        </span>
+      </div>
+      <div className="app-alloc-bar" role="img" aria-label={`Money in: perp ${pct(perpShare)}, hedge ${pct(hedgeShare)}`}>
+        <span className="is-perp" style={{ flexGrow: perpShare }} />
+        <span className="is-hedge" style={{ flexGrow: hedgeShare }} />
+      </div>
+      <table className="app-split-table">
+        <thead><tr><th scope="col">Leg</th><th scope="col">In</th><th scope="col">Now</th><th scope="col">Change</th></tr></thead>
+        <tbody>
+          <tr data-testid="split-perp">
+            <th scope="row"><i className="is-perp" />Perp <small>{usd(m.perp.marginUsd)} margin + {usd(m.perp.feeUsd)} fee · paper · {pct(perpShare)}</small></th>
+            <td data-label="In" className="hb-num">{usd(m.perp.inUsd)}</td>
+            <td data-label="Now" className="hb-num">{usd(m.perp.nowUsd)}<small>{NOW_LABEL[m.perp.basis]}</small></td>
+            <td data-label="Change" className={`hb-num ${m.perp.nowUsd - m.perp.inUsd < 0 ? 'is-down' : 'is-up'}`}>{signed(Math.round((m.perp.nowUsd - m.perp.inUsd) * 100) / 100, usd)}</td>
+          </tr>
+          <tr data-testid="split-hedge">
+            <th scope="row"><i className="is-hedge" />Hedge <small>{p.outcome.toUpperCase()} in the prediction market · {pct(hedgeShare)}</small></th>
+            <td data-label="In" className="hb-num">{fmt(hedgeIn)} mUSDC</td>
+            <td data-label="Now" className="hb-num">{hedgeNow === null ? '—' : `${fmt(hedgeNow)} mUSDC`}<small>{NOW_LABEL[m.hedge.basis]}</small></td>
+            <td data-label="Change" className={`hb-num ${hedgeNow !== null && hedgeNow - hedgeIn < 0 ? 'is-down' : 'is-up'}`}>{hedgeNow === null ? '—' : signed(Math.round((hedgeNow - hedgeIn) * 100) / 100, x => `${fmt(x)} mUSDC`)}</td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   );
 }

@@ -41,6 +41,10 @@ function int(v, lo, hi, name, fallback) {
 
 function createIntentCoordinator({ venue, journalPath, limits = {} } = {}) {
   const L = { ...LIMITS, ...limits };
+  // Where each live field comes from. In fixture mode these are simulated; docs/realtime-rpc.md maps them to devnet calls.
+  const LIVE_SOURCES = venue.cluster === 'fixture'
+    ? { mark: 'fixture Phoenix L2 book', hedge: 'fixture pm-AMM pool', chain: 'fixture slot clock' }
+    : { mark: 'Phoenix L2 (Rise websocket)', hedge: 'pm-AMM pool accounts', chain: 'slot subscription' };
   const quotes = new Map(), intents = new Map(), byClient = new Map(), positions = new Map();
   const ops = { entriesPaused: false };
   if (journalPath && fs.existsSync(journalPath)) {
@@ -430,6 +434,24 @@ const lossAtStrikeMicro = (perp, strike) => Math.round(Math.abs(perp.entryPriceU
     return { ...rest, terminal: TERMINAL.has(it.state), safeToRequote: ['expired', 'rejected', 'failed'].includes(it.state),
       messageB64: it.state === 'awaiting-signature' ? it.messageB64 : undefined };
   }
+  // Where the money went and what each leg is worth now. Paper USD and mUSDC stay in their own units.
+  // perp: in = margin + entry fee; now = margin + price P&L at the mark (open) or in + realized paper P&L (closed).
+  // hedge: in = premium; now = sell value before expiry, payout after resolution, proceeds once sold/claimed,
+  // null while awaiting the resolver (unknown is not zero).
+  function money(p, live, resolution) {
+    const c = x => Math.round(x * 100) / 100, perp = p.perp, filled = perp.state !== 'not-filled';
+    const marginUsd = filled ? c(perp.entryPriceUsd * perp.quantityBase / (perp.leverage || 1)) : 0;
+    const perpIn = c(marginUsd + (perp.entryFeeUsd || 0));
+    const perpNow = !filled ? 0 : perp.state === 'open' ? c(perpIn + live.paperPerpPnlUsd) : c(perpIn + perp.paperPnlUsd);
+    const h = p.hedge;
+    let hedgeNowMicro, hedgeBasis;
+    if (h.state !== 'held') { hedgeNowMicro = h.proceedsMicro; hedgeBasis = h.state; }
+    else if (live.hedgeMarkMicro !== null) { hedgeNowMicro = live.hedgeMarkMicro; hedgeBasis = 'sell-value'; }
+    else if (resolution) { hedgeNowMicro = resolution.outcome === p.outcome ? h.tokensMicro : 0; hedgeBasis = 'payout'; }
+    else { hedgeNowMicro = null; hedgeBasis = 'awaiting-resolution'; }
+    return { perp: { marginUsd, feeUsd: c(perp.entryFeeUsd || 0), inUsd: perpIn, nowUsd: perpNow, basis: perp.state === 'open' ? 'mark' : perp.state },
+      hedge: { inMicro: h.premiumMicro, nowMicro: hedgeNowMicro, basis: hedgeBasis } };
+  }
   function positionView(p) {
     const ms = nowMs(), now = Math.floor(ms / 1000);
     const hedgeExposure = p.hedge.state === 'held', perpExposure = p.perp.state === 'open';
@@ -446,9 +468,10 @@ const lossAtStrikeMicro = (perp, strike) => Math.round(Math.abs(perp.entryPriceU
       paperPerpPnlUsd: perpExposure ? Math.round(((mark - p.perp.entryPriceUsd) * p.perp.quantityBase * dir - p.perp.entryFeeUsd) * 100) / 100 : p.perp.paperPnlUsd,
       hedgeMarkMicro: hedgeExposure && now < p.endTs ? venue.sellProceeds(row, p.outcome, p.hedge.tokensMicro, ms) : null,
     };
+    const resolution = now >= p.endTs ? venue.resolution(row, ms) : null;
     const { owner, ...rest } = p;
-    return { ...rest, state, exposure: { hedge: hedgeExposure, perp: perpExposure }, live,
-      resolution: now >= p.endTs ? venue.resolution(row, ms) : null };
+    return { ...rest, state, exposure: { hedge: hedgeExposure, perp: perpExposure }, live, money: money(p, live, resolution),
+      asOf: { atMs: ms, slot: venue.height(ms), sources: LIVE_SOURCES }, resolution };
   }
   const listPositions = owner => [...positions.values()].filter(p => p.owner === owner).sort((a, b) => b.openedAtMs - a.openedAtMs).map(positionView);
   const position = (owner, positionId) => positionView(ownedPosition(owner, positionId));
@@ -467,7 +490,15 @@ const lossAtStrikeMicro = (perp, strike) => Math.round(Math.abs(perp.entryPriceU
     return { ...ops };
   }
 
-  return { quote, exitQuote, closePaperPerp, createIntent, submit, status, recover, pending, list, reject,
+  // One read for the live stream, stamped with the clock and slot it was taken at.
+  function snapshot(owner) {
+    const ms = nowMs();
+    const out = { atMs: ms, slot: venue.height(ms), markets: markets() };
+    if (owner) { out.positions = listPositions(owner); out.intents = list(owner); }
+    return out;
+  }
+
+  return { snapshot, quote, exitQuote, closePaperPerp, createIntent, submit, status, recover, pending, list, reject,
     positions: listPositions, position, markets, setOps, ops: () => ({ ...ops }), limits: L };
 }
 

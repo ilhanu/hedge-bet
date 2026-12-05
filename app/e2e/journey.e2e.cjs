@@ -104,6 +104,15 @@ test('open, verify, then exit both legs; never "closed" while a leg has exposure
   const pos = page.getByTestId('position').first();
   await pos.waitFor();
   assert.equal(await pos.getAttribute('data-state'), 'open');
+  // Same split as the ticket, now with what each leg is worth.
+  const split = pos.getByTestId('money-split');
+  const perpCells = (await split.getByTestId('split-perp').innerText()).split(/\s+/).filter(x => /^\$[\d,.]+$/.test(x));
+  const [margin, fee, perpInNow] = perpCells.map(x => Number(x.replace(/[$,]/g, '')));
+  assert.ok(Math.abs(margin + fee - perpInNow) < 0.005, `position perp in ${margin} + ${fee} = ${perpInNow}`);
+  assert.ok(Math.abs(perpInNow - perpIn) <= 0.05, `perp in ${perpInNow} close to the quoted ${perpIn} (fill can move)`);
+  assert.match(await split.getByTestId('split-hedge').innerText(), new RegExp(`${hedgeIn.toFixed(2).replace('.', '\\.')} mUSDC[\\s\\S]*if sold now`));
+  assert.match(await split.getByTestId('as-of').innerText(), /^slot [\d,]+ · /);
+  assert.equal(await page.getByTestId('freshness').getAttribute('data-live'), 'yes');
   await pos.getByRole('button', { name: 'Exit both legs' }).click();
   await page.getByTestId('exit-quote').waitFor();
   await shot(page, '06-exit-preview');
@@ -254,6 +263,33 @@ test('hedge slider: more hedge costs more and pays more; keyboard works', async 
   await context.close();
 });
 
+test('live stream: blocked stream falls back to polling, then reconnects; positions keep updating', async () => {
+  const { context, page, errors } = await freshPage();
+  await signIn(page);
+  await quoteAndReview(page);
+  await approve(page);
+  await waitState(page, 'finalized');
+  await page.getByTestId('view-position').click();
+  await page.locator('[data-testid="freshness"][data-live="yes"]').waitFor();
+  const slotOf = async () => Number((await page.getByTestId('as-of').innerText()).match(/slot ([\d,]+)/)[1].replace(/,/g, ''));
+  const s0 = await slotOf();
+  await page.waitForFunction(s0 => Number(document.querySelector('[data-testid="as-of"]').innerText.match(/slot ([\d,]+)/)[1].replace(/,/g, '')) > s0, s0, { timeout: 5000 });
+
+  await context.route('**/v1/stream', r => r.abort());
+  await page.reload();
+  await page.getByRole('button', { name: 'Positions' }).click();
+  await page.locator('[data-testid="freshness"][data-live="no"]').waitFor();
+  assert.match(await page.getByTestId('freshness').innerText(), /Reconnecting · polling/);
+  const p0 = await slotOf();
+  await page.waitForFunction(s0 => Number(document.querySelector('[data-testid="as-of"]').innerText.match(/slot ([\d,]+)/)[1].replace(/,/g, '')) > s0, p0, { timeout: 6000 });
+
+  await context.unroute('**/v1/stream');
+  await page.locator('[data-testid="freshness"][data-live="yes"]').waitFor({ timeout: 12000 });
+  await shot(page, '12-live-positions');
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test('size beyond the book is refused with the largest fillable size', async () => {
   const { context, page } = await freshPage();
   await signIn(page);
@@ -274,7 +310,13 @@ test('after expiry: awaiting resolution, claim or settle, then close the paper p
   await waitState(page, 'finalized');
   await page.getByTestId('view-position').click();
   const pos = page.getByTestId('position').first();
-  const now = Date.now(), next = Math.ceil((now / 1000 + 1) / 900) * 900 * 1000;
+  // Use the position's own settle time: inside the last 90 s the trade routes to the following round.
+  const endMs = await page.evaluate(async () => {
+    const s = JSON.parse(localStorage.getItem('hb.session.v1'));
+    const r = await fetch('/v1/positions', { headers: { authorization: `Bearer ${s.token}` } });
+    return (await r.json()).positions[0].endTs * 1000;
+  });
+  const now = Date.now(), next = endMs;
   await control({ clockOffsetMs: next + 5_000 - now }); // after T, before the resolver (T+30 s)
   await page.locator('[data-testid="position"][data-state="awaiting-resolution"]').waitFor();
   assert.match(await pos.innerText(), /Awaiting the manual resolver/);

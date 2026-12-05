@@ -165,3 +165,31 @@
 .app-strip summary { display: inline; cursor: pointer; text-decoration: underline; }
 .app-strip-more { flex-basis: 100%; font-size: 12px; text-align: left; max-width: 640px; }
 @media (max-width: 560px) { .app-dev { position: static; margin: var(--space-4); max-width: none; } .app-strip { border-radius: var(--radius-lg); } }
+
+/* ---- Freshness chip ---- */
+.app-fresh { display: flex; align-items: center; justify-content: center; gap: var(--space-2); margin: 0 auto; font-size: 12px; color: var(--ink-muted); flex-wrap: wrap; }
+.app-fresh i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-muted); }
+.app-fresh.is-live i { background: var(--hedge); box-shadow: 0 0 0 3px var(--hedge-soft); }
+.app-fresh.is-poll i { background: var(--warn); }
+.app-fresh.is-stale { color: var(--danger); }
+.app-fresh.is-stale i { background: var(--danger); }
+
+/* ---- Position money split ---- */
+.app-split { background: var(--surface-raised); }
+.app-split-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.app-split-table th, .app-split-table td { padding: 6px 0; text-align: right; vertical-align: top; }
+.app-split-table thead th { font-size: 12px; font-weight: 500; color: var(--ink-muted); border-bottom: 1px solid var(--line); }
+.app-split-table thead th:first-child, .app-split-table tbody th { text-align: left; }
+.app-split-table tbody th { font-weight: 600; }
+.app-split-table tbody th i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+.app-split-table small { display: block; font-weight: 400; font-size: 12px; color: var(--ink-muted); }
+.app-split-table td { padding-left: var(--space-3); white-space: nowrap; }
+.app-split-table .is-down { color: var(--danger); }
+.app-split-table .is-up { color: var(--ink); }
+@media (max-width: 560px) {
+  .app-split-table thead { display: none; }
+  .app-split-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px var(--space-2); padding: var(--space-2) 0; border-top: 1px solid var(--line); }
+  .app-split-table tbody th { grid-column: 1 / -1; padding: 0 0 4px; }
+  .app-split-table td { padding: 0; text-align: left; white-space: normal; font-size: 13px; }
+  .app-split-table td::before { content: attr(data-label); display: block; font-family: var(--font-sans); font-size: 11px; color: var(--ink-muted); }
+}

@@ -7,6 +7,7 @@ export class NetworkError extends Error {}
 
 let token: string | null = null;
 export const setToken = (t: string | null) => { token = t; };
+export const getToken = () => token;
 
 export async function call<T = any>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -48,4 +49,10 @@ export interface Intent {
 export interface Position {
   positionId: string; state: string; market: string; endTs: number; outcome: 'yes' | 'no'; terms: Terms; openSignature: string; openedAtMs: number;
   pendingIntentId: string | null; hedge: any; perp: any; exposure: { hedge: boolean; perp: boolean }; live: any; resolution: any;
+  money: Money; asOf: { atMs: number; slot: number; sources: Record<string, string> };
 }
+export interface Money {
+  perp: { marginUsd: number; feeUsd: number; inUsd: number; nowUsd: number; basis: 'mark' | 'closed' | 'not-filled' };
+  hedge: { inMicro: number; nowMicro: number | null; basis: 'sell-value' | 'payout' | 'awaiting-resolution' | 'sold' | 'claimed' };
+}
+export interface Snapshot { atMs: number; slot: number; wallet: string | null; markets: Markets; positions?: Position[]; intents?: Intent[] }

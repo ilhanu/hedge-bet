@@ -7,6 +7,7 @@ import { Trade } from './Trade';
 import { Positions } from './Positions';
 import { Activity } from './Activity';
 import { DevPanel } from './DevPanel';
+import { useLiveStream } from './live';
 import { WalletSheet } from './WalletSheet';
 import { createWallet, loadWallet, signText, type FixtureWallet } from './wallet';
 
@@ -38,6 +39,16 @@ export function App() {
   const unauthorized = useCallback(() => { localStorage.removeItem(SESSION); setSession(null); setExpired(true); }, []);
   const flow = useIntentFlow(owner, wallet, unauthorized);
   const serverNow = tick + skew;
+  const [updated, setUpdated] = useState<{ atMs: number; slot: number | null } | null>(null);
+  const live = useLiveStream(owner ? session!.token : null, unauthorized);
+  // Stream snapshots replace polling while connected.
+  useEffect(() => {
+    const snap = live.snapshot;
+    if (!snap || !live.receivedAtMs) return;
+    setMarkets(snap.markets); setSkew(snap.atMs - live.receivedAtMs);
+    if (owner && snap.wallet === owner) { setPositions(snap.positions ?? []); setActivity(snap.intents ?? []); }
+    setUpdated({ atMs: live.receivedAtMs, slot: snap.slot });
+  }, [live.snapshot, live.receivedAtMs, owner]);
 
   useEffect(() => { const t = setInterval(() => setTick(Date.now()), 250); return () => clearInterval(t); }, []);
   // Other tabs: follow sign-in and sign-out.
@@ -51,7 +62,7 @@ export function App() {
   }, []);
 
   const loadMarkets = useCallback(async () => {
-    try { const m = await call<Markets>('GET', '/v1/markets'); setMarkets(m); setSkew(m.atMs - Date.now()); } catch { /* keep the last view; banner shows staleness */ }
+    try { const m = await call<Markets>('GET', '/v1/markets'); setMarkets(m); setSkew(m.atMs - Date.now()); setUpdated({ atMs: Date.now(), slot: null }); } catch { /* keep the last view; the freshness chip shows staleness */ }
   }, []);
   const loadMine = useCallback(async () => {
     if (!owner) { setPositions(null); setActivity(null); return; }
@@ -60,8 +71,9 @@ export function App() {
       setPositions(p.positions); setActivity(a.intents);
     } catch (e) { if (e instanceof ApiError && e.status === 401) unauthorized(); }
   }, [owner, unauthorized]);
-  useEffect(() => { loadMarkets(); const t = setInterval(loadMarkets, 3000); return () => clearInterval(t); }, [loadMarkets]);
-  useEffect(() => { loadMine(); const t = setInterval(loadMine, 2000); return () => clearInterval(t); }, [loadMine, flow.intent?.state]);
+  // Polling is the fallback while the live stream is down (and a one-shot refresh when an intent changes state).
+  useEffect(() => { if (live.connected) return; loadMarkets(); const t = setInterval(loadMarkets, 3000); return () => clearInterval(t); }, [loadMarkets, live.connected]);
+  useEffect(() => { loadMine(); if (live.connected) return; const t = setInterval(loadMine, 2000); return () => clearInterval(t); }, [loadMine, flow.intent?.state, live.connected]);
 
   async function connect() {
     const w = wallet ?? createWallet();
@@ -110,6 +122,7 @@ export function App() {
             <div className="app-strip-more">The trade (perp) is a paper fill against a fixture Phoenix order book; no order is placed. The hedge (a pm-AMM outcome token) is signed by a test key in this browser on a simulated chain. Each part is reported separately; the two are not one atomic transaction in this mode.</div>
           </details>
         </div>
+        <Freshness connected={live.connected} updated={updated} now={tick} />
         {expired && !owner && <Notice tone="warn" title="Session expired" action={{ label: 'Sign in again', onClick: connect }}>Your pending and finalized activity is restored after you sign in.</Notice>}
         <IntentPanel flow={flow} wallet={wallet} onRequote={() => { setTab('trade'); setRequote(x => x + 1); }}
           onViewPosition={id => { flow.dismiss(); setHighlight(id); setTab('positions'); }} />
@@ -124,5 +137,21 @@ export function App() {
           onApprove={() => void finishLogin()} onReject={() => setLogin(null)} />
       )}
     </div>
+  );
+}
+
+// How fresh the numbers on screen are. Live = server stream; otherwise polling (or nothing yet).
+function Freshness({ connected, updated, now }: { connected: boolean; updated: { atMs: number; slot: number | null } | null; now: number }) {
+  const age = updated ? Math.max(0, now - updated.atMs) : null;
+  const stale = age === null || age > 5000;
+  const tone = connected && !stale ? 'live' : stale ? 'stale' : 'poll';
+  const ago = age === null ? 'waiting for data' : age < 1500 ? 'just now' : `${Math.round(age / 1000)}s ago`;
+  return (
+    <p className={`app-fresh is-${tone}`} data-testid="freshness" data-live={connected ? 'yes' : 'no'} role="status" aria-live="off">
+      <i aria-hidden="true" />
+      {tone === 'live' ? 'Live' : connected ? 'Live, delayed' : 'Reconnecting · polling'}
+      {updated?.slot ? <span className="hb-num">slot {updated.slot.toLocaleString('en-US')}</span> : null}
+      <span>updated {ago}</span>
+    </p>
   );
 }

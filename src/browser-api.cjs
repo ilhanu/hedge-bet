@@ -12,13 +12,44 @@ const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 's
   "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const ID = '[A-Za-z0-9_-]{8,80}';
 
-function createBrowserApi({ coordinator: co, auth, origin, venue, fixture = false, staticDir = null }) {
+const STREAM = { intervalMs: 1000, heartbeatMs: 15000, maxTotal: 32, maxPerOwner: 4 };
+
+function createBrowserApi({ coordinator: co, auth, origin, venue, fixture = false, staticDir = null, stream: streamOpts = {} }) {
   const host = new URL(origin).host;
+  const S = { ...STREAM, ...streamOpts };
   let dropNextSubmitResponse = false;
+  const streams = new Set();
+
+  // Live snapshots as server-sent events over a fetch stream (the session token stays in the Authorization
+  // header, never in a URL). The session is re-checked on every tick; a signed-out stream gets markets only
+  // and is told so. Bounded per owner and in total so an idle tab cannot pin the process.
+  function openStream(req, res, owner) {
+    const mine = [...streams].filter(x => x.owner === owner).length;
+    if (streams.size >= S.maxTotal || (owner && mine >= S.maxPerOwner)) throw new ApiError(429, 'too-many-streams', 'Too many live streams open; close another tab or use polling.');
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-accel-buffering': 'no' });
+    const entry = { owner };
+    streams.add(entry);
+    let seq = 0, lastBeat = Date.now();
+    const write = (event, data) => { if (!res.destroyed) res.write(`event: ${event}\nid: ${++seq}\ndata: ${JSON.stringify(data)}\n\n`); };
+    const tick = () => {
+      try {
+        if (owner && auth.authenticate(req)?.owner !== owner) { write('session-ended', { state: 'authentication-required' }); return stop(); }
+        write('snapshot', { ...co.snapshot(owner), wallet: owner });
+        if (Date.now() - lastBeat > S.heartbeatMs) { res.write(': keep-alive\n\n'); lastBeat = Date.now(); }
+      } catch (e) { console.error('browser-api stream', e); write('error', { state: 'error', code: 'internal' }); stop(); }
+    };
+    const timer = setInterval(tick, S.intervalMs);
+    function stop() { clearInterval(timer); streams.delete(entry); if (!res.destroyed) res.end(); }
+    req.on('close', stop);
+    res.on('close', stop);
+    tick();
+    return undefined;
+  }
   const routes = [
     ['GET', /^\/v1\/health$/, false, () => ({ state: 'ok', mode: fixture ? 'fixture' : 'live', cluster: venue.cluster, genesis: venue.genesis,
       atMs: venue.clock(), notice: fixture ? 'Fixture mode: simulated venues, no network, no real funds.' : undefined })],
     ['GET', /^\/v1\/markets$/, false, () => co.markets()],
+    ['GET', /^\/v1\/stream$/, 'optional', (m, b, req, owner, res) => openStream(req, res, owner)],
     ['POST', /^\/v1\/auth\/challenge$/, false, (m, b) => {
       const r = auth.issue(b.wallet);
       if (r.state !== 'sign-message') throw new ApiError(r.state === 'invalid-wallet' ? 400 : 429, r.state, 'Cannot issue a login challenge');
@@ -128,4 +159,4 @@ function createBrowserApi({ coordinator: co, auth, origin, venue, fixture = fals
   };
 }
 
-module.exports = { createBrowserApi, CSP };
+module.exports = { createBrowserApi, CSP, STREAM };
