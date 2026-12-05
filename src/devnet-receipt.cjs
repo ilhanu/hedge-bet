@@ -6,7 +6,8 @@ const {isDeepStrictEqual}=require('node:util');
 const { TOKEN_PROGRAM_ID }=require('@solana/spl-token');
 const { PROTOCOL_DAO }=require('@pm-amm/sdk');
 const { M_USDC, DEVNET_GENESIS }=require('./venues.cjs');
-const { parseReview, verifyMessageSignature }=require('./wallet-review.cjs');
+const walletReview=require('./wallet-review.cjs');
+const { parseTestSwapIntent }=require('./devnet-test-swap-sign.cjs');
 const { rebuildDevnetBuyReview, rebuildDevnetExitReview }=require('./devnet-review.cjs');
 
 const uint=x=>Number.isSafeInteger(x)&&x>=0;
@@ -49,13 +50,14 @@ function tokenRows(list, byIndex) {
   }
   return out;
 }
-function attributeBalances(meta, message, review, s, action) {
+function attributeBalances(meta, message, review, s, action, testOnly) {
   const keys=message.staticAccountKeys.map(key), created=new Set(review.createOutcomeAccounts);
   const byIndex=new Map([
     [s.cash,M_USDC,s.wallet],[s.yes,key(s.yesMint),s.wallet],[s.no,key(s.noMint),s.wallet],
-    [s.vault,M_USDC,s.market],...(action==='claim'?[]:[[s.daoCash,M_USDC,PROTOCOL_DAO],[s.creatorCash,M_USDC,s.creator]]),
+    [s.vault,M_USDC,s.market],...(action==='claim'?[]:[[s.daoCash,M_USDC,PROTOCOL_DAO]]),
+    ...(!testOnly && action!=='claim'?[[s.creatorCash,M_USDC,s.creator]]:[]),
   ].map(([address,mint,owner])=>[keys.indexOf(key(address)),{address:key(address),mint,owner:key(owner)}]));
-  balanceThat(byIndex.size===(action==='claim'?4:6) && !byIndex.has(-1));
+  balanceThat(byIndex.size===(action==='claim'?4:testOnly?5:6) && !byIndex.has(-1));
   const {preBalances,postBalances}=meta;
   balanceThat(meta.fee===review.feeLamports &&
     [preBalances,postBalances].every(a=>Array.isArray(a) && a.length===keys.length &&
@@ -86,6 +88,21 @@ function attributeBalances(meta, message, review, s, action) {
       yes.after===0n && no.after===0n && cash.delta===winner.before && cash.delta>0n && vault===-cash.delta);
     return {...base,marketVaultDebitRaw:String(-vault),payoutRaw:String(cash.delta)};
   }
+  if(testOnly) {
+    const dao=tokens.get(key(s.daoCash)).delta;
+    balanceThat(no.before===0n && no.after===0n && dao>=0n && cash.delta+vault+dao===0n);
+    const fees={protocolFeeRaw:String(dao)};
+    if(action==='sell') {
+      balanceThat(yes.before===BigInt(review.sellYesRaw) && yes.after===0n &&
+        cash.delta>=BigInt(review.minCashRaw) && vault<0n && dao<=-vault*2n/100n);
+      return {...base,...fees,marketVaultDebitRaw:String(-vault)};
+    }
+    const gross=BigInt(review.premiumRaw), retained=gross+cash.delta;
+    balanceThat(yes.before===0n && yes.after>=BigInt(review.minYesRaw) &&
+      cash.delta<0n && vault>0n && retained>=0n && retained+dao<=gross*2n/100n);
+    return {...base,...fees,grossDebitRaw:String(gross),creatorFeeRetainedRaw:String(retained),
+      marketVaultCreditRaw:String(vault)};
+  }
   const [dao,creator]=[s.daoCash,s.creatorCash].map(a=>tokens.get(key(a)).delta);
   balanceThat(no.delta===0n && dao>=0n && creator>=0n && cash.delta+vault+dao+creator===0n);
   const fees={protocolFeeRaw:String(dao),creatorFeeRaw:String(creator)};
@@ -99,19 +116,26 @@ function attributeBalances(meta, message, review, s, action) {
 
 // Caller supplies an independently retained approval digest, original signed
 // intent signature, and expected wallet; never accept them from receipt RPC.
-async function validateReceiptIntent({ artifact, approvedHash, originalSignature, expectedWallet }, action) {
+async function validateReceiptIntent({ artifact, approvedHash, originalSignature, expectedWallet }, action, provisionStore) {
+  requireThat(['buy','sell','claim'].includes(action),'review-unverified');
   const signature=decodeSignature(originalSignature);
   let parsed, rebuilt;
   try {
-    parsed=parseReview(structuredClone(artifact),approvedHash);
-    if(action==='buy') {
-      if(Object.hasOwn(parsed.review,'action')) throw Error();
-      rebuilt=await rebuildDevnetBuyReview(parsed.review,expectedWallet);
-    } else rebuilt=await rebuildDevnetExitReview(parsed.review,expectedWallet,action);
+    if(provisionStore) {
+      if(action==='claim') throw Error();
+      ({parsed,rebuilt}=await parseTestSwapIntent(structuredClone(artifact),approvedHash,provisionStore,action));
+      if(parsed.review.feePayer!==expectedWallet) throw Error();
+    } else {
+      parsed=walletReview.parseReview(structuredClone(artifact),approvedHash);
+      if(action==='buy') {
+        if(Object.hasOwn(parsed.review,'action')) throw Error();
+        rebuilt=await rebuildDevnetBuyReview(parsed.review,expectedWallet);
+      } else rebuilt=await rebuildDevnetExitReview(parsed.review,expectedWallet,action);
+    }
     if(!parsed.bytes.equals(Buffer.from(rebuilt.message.serialize())) ||
-      !verifyMessageSignature(parsed.bytes,parsed.message,signature)) throw Error();
+      !walletReview.verifyMessageSignature(parsed.bytes,parsed.message,signature)) throw Error();
   } catch { throw new ReceiptRefused('review-unverified'); }
-  return {parsed,rebuilt,originalSignature,approvedHash,action};
+  return {parsed,rebuilt,originalSignature,approvedHash,action,testOnly:Boolean(provisionStore)};
 }
 
 function validateSignatureStatus(statuses) {
@@ -137,7 +161,7 @@ async function readDevnetSignatureStatus(rpc,signature) {
     commitment:status?.confirmationStatus??null,transactionSlot:status?.slot??null,
     execution:status?(status.err===null?'success':'error'):'unknown',attributedFill:false};
 }
-async function observeProvider(rpc,{parsed,rebuilt,originalSignature,approvedHash,action}) {
+async function observeProvider(rpc,{parsed,rebuilt,originalSignature,approvedHash,action,testOnly}) {
   const {review,bytes}=parsed;
   let genesis;
   try { genesis=await rpc.getGenesisHash(); }
@@ -174,7 +198,11 @@ async function observeProvider(rpc,{parsed,rebuilt,originalSignature,approvedHas
         (slot===undefined || isDeepStrictEqual(tx.meta.err,err)),'finality-disagreement');
       slot=tx.slot;
       err=tx.meta.err;
-      if(err===null) receipt={status:`finalized-component-${action}`,cluster:'devnet',genesis,componentOnly:true,perpLeg:false,
+      if(err===null && testOnly)
+        requireThat(uint(tx.blockTime) && tx.blockTime>=review.terms.startTs && tx.blockTime<review.terms.endTs,
+          'finality-disagreement');
+      if(err===null) receipt={status:testOnly?`finalized-test-only-${action}`:`finalized-component-${action}`,
+        ...(testOnly?{testOnly:true,provisionSignature:review.terms.provisionSignature}:{}),cluster:'devnet',genesis,componentOnly:true,perpLeg:false,
         slot,signature:originalSignature,reviewHash:approvedHash,messageHash:review.messageHash,
         termsHash:review.termsHash,market:review.terms.market,feePayer:review.feePayer,
         collateralMint:M_USDC,
@@ -185,12 +213,16 @@ async function observeProvider(rpc,{parsed,rebuilt,originalSignature,approvedHas
                 executedAt: uint(tx.blockTime) ? tx.blockTime : null}:
               {winningSide:review.winningSide,resolutionSlot:review.resolutionSlot,
                 resolutionEvidenceSha256:review.resolutionEvidenceSha256})}),
-        ...attributeBalances(tx.meta,parsed.message,review,rebuilt.scope,action)};
+        ...attributeBalances(tx.meta,parsed.message,review,rebuilt.scope,action,testOnly)};
     }
   }
   const complete=status?.confirmationStatus==='finalized' && Boolean(tx);
   const reason=complete ? (receipt ? undefined : 'finalized-failed') :
     statusRead.status==='rejected' || txRead.status==='rejected' ? 'receipt-unavailable' :
+      // The standalone timing watcher may see finalized status before this
+      // provider has indexed the body. Only JSON-RPC null is that visibility
+      // case; a returned but contradictory body is rejected above.
+      testOnly && tx===null && slot!==undefined ? 'receipt-unavailable' :
       slot===undefined ? 'awaiting-finality' : 'finality-disagreement';
   return {complete,receipt,slot,err,reason};
 }
@@ -200,8 +232,8 @@ function validErr(err) {
     (typeof err==='object' && !Array.isArray(err) && Object.keys(err).length===1);
 }
 
-async function verify(rpc,input,action) {
-  const observation=await observeProvider(rpc,await validateReceiptIntent(input,action));
+async function verify(rpc,input,action,provisionStore) {
+  const observation=await observeProvider(rpc,await validateReceiptIntent(input,action,provisionStore));
   if(observation.reason) throw new ReceiptRefused(observation.reason);
   return observation.receipt;
 }
@@ -210,9 +242,9 @@ async function verify(rpc,input,action) {
 // unavailable provider is not contrary evidence. Wrong genesis, contradictory
 // finalized data, or malformed history are fail-closed in two-provider mode.
 // "Finalized" is a report by each RPC, not local consensus or a quorum proof.
-async function reconcile({primary,backup},input,action) {
+async function reconcile({primary,backup},input,action,provisionStore) {
   requireThat(primary && backup && primary!==backup,'invalid-provider-config');
-  const intent=await validateReceiptIntent(input,action);
+  const intent=await validateReceiptIntent(input,action,provisionStore);
   const read=async rpc=>{
     try { return await observeProvider(rpc,intent); }
     catch(e) {
@@ -241,7 +273,16 @@ async function reconcile({primary,backup},input,action) {
   return {...receipt,verification:accepted.length===2?'two-provider-agreement':'single-provider-finalized',
     finalizedBy:observations.flatMap((o,i)=>o.complete?[i===0?'primary':'backup']:[])};
 }
-module.exports={ReceiptRefused,readDevnetSignatureStatus,
+function testOnlyReceipts(provisionStore) {
+  if(typeof provisionStore?.finalizedSwapScope!=='function') throw Error('verified provision store required');
+  return {
+    validate:(input,action)=>validateReceiptIntent(input,action,provisionStore),
+    verify:(rpc,input,action)=>verify(rpc,input,action,provisionStore),
+    reconcile:(rpcs,input,action)=>reconcile(rpcs,input,action,provisionStore),
+  };
+}
+module.exports={ReceiptRefused,readDevnetSignatureStatus,testOnlyReceipts,
+  validateReceiptIntent:(input,action)=>validateReceiptIntent(input,action),
   verifyDevnetBuyReceipt:(rpc,input)=>verify(rpc,input,'buy'),
   verifyDevnetSellReceipt:(rpc,input)=>verify(rpc,input,'sell'),
   verifyDevnetClaimReceipt:(rpc,input)=>verify(rpc,input,'claim'),

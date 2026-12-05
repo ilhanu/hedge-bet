@@ -2,22 +2,17 @@
 
 // Private, single-host store for trusted indexer exports. No RPC, wallet,
 // packet bytes or signing authority. It is not a public ingestion boundary.
-const { createHash } = require('node:crypto');
 const { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } = require('node:fs');
 const { join } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { isDeepStrictEqual } = require('node:util');
 const { openIntentProofReader } = require('./intent-receipts.cjs');
-const { reconcilePosition } = require('./position-lifecycle.cjs');
-const { reconcileFinalizedHistory } = require('./finalized-history.cjs');
-const { provePairedCandidate } = require('./finalized-pair-proof.cjs');
+const {
+  MAX_EVIDENCE_BYTES, POSITION_ID, MAX_POSITION_PAGE, validKey, refused,
+  digest, prepareEvidence, linkedRefusal, statusFromRow, decideUpdate,
+} = require('./position-projection.cjs');
+const { verifyPairedBackfill } = require('./paired-backfill.cjs');
 
-const MAX_EVENTS = 4096;
-const MAX_EVIDENCE_BYTES = 4 * 1024 * 1024;
-const SCOPE = ['genesis', 'owner', 'id', 'trader', 'perpMarket', 'hedgeMarket',
-  'yesAccount', 'noAccount', 'cashAccount', 'collateralMint'];
-const POSITION_ID = /^[A-Za-z0-9_-]{1,100}$/;
-const MAX_POSITION_PAGE = 50;
 const INBOX_CAPACITY = 64;
 const MAX_INDEXER_PAGE = 16;
 const GENESIS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -29,57 +24,6 @@ function checkWorkerTime(now) {
   if (!Number.isSafeInteger(now) || now < 0 || now > Number.MAX_SAFE_INTEGER - INBOX_MAX_DELAY_MS)
     throw new Error('invalid worker timestamp');
 }
-const AMOUNTS = ['lots', 'yes', 'no'];
-const pick = (obj, keys) => Object.fromEntries(keys.map((key) => [key, obj[key]]));
-const json = JSON.stringify;
-const digest = (value) => createHash('sha256').update(value).digest('hex');
-const validKey = (s) => typeof s === 'string' && /^\S{1,128}$/.test(s);
-const refused = (reason, extra) => ({ state: 'reconciliation-required', reason, actions: [], ...extra });
-
-// Called only after reconcilePosition has validated all fields. Keep only the
-// projection inputs, not arbitrary fields, logs, or nested adapter metadata.
-function canonical({ position, snapshot, history }, bound) {
-  const scope = pick(position.scope, SCOPE);
-  const eventKeys = ['kind', 'signature', 'slot', 'txIndex', 'ix', 'chainTs', 'commitment', 'ok', 'cashDelta'];
-  const events = new Map();
-  for (const e of history) {
-    events.set(json([e.signature, e.ix]), {
-      scope, ...pick(e, eventKeys), before: pick(e.before, AMOUNTS), after: pick(e.after, AMOUNTS),
-      ...(bound && isPaired(e) ? { messageHash: e.messageHash } : {}),
-      ...(e.kind === 'resolution' ? { winner: e.winner } : {}),
-    });
-  }
-  return {
-    position: { scope, ...pick(position, ['side', 'tradeEndTs', 'isolated']) },
-    snapshot: {
-      scope, ...pick(snapshot, ['slot', 'chainTs', 'commitment', 'historyComplete', 'winner', ...AMOUNTS]),
-      ordering: snapshot.ordering ?? 'block-index',
-    },
-    history: [...events.values()].sort((a, b) => a.slot - b.slot || a.txIndex - b.txIndex || a.ix - b.ix),
-  };
-}
-
-const isPaired = (e) => e.kind === 'paired-open' || e.kind === 'paired-close';
-const abs = (n) => n < 0n ? -n : n;
-function linkedRefusal(input, next, proofs) {
-  const { position } = next;
-  for (const e of input.history) {
-    if (!isPaired(e)) continue;
-    if (typeof e.messageHash !== 'string' || !/^[0-9a-f]{64}$/.test(e.messageHash)) return 'missing-paired-message-hash';
-    const proof = proofs.get(position.scope.genesis, e.signature);
-    if (!proof) return 'missing-finalized-intent';
-    if (proof.owner !== position.scope.owner || proof.action !== e.kind || proof.slot !== e.slot ||
-        proof.messageHash !== e.messageHash || !isDeepStrictEqual(proof.position, position)) return 'paired-intent-mismatch';
-    const lots = abs(BigInt(e.after.lots) - BigInt(e.before.lots));
-    const outcome = BigInt(e.after[position.side]) - BigInt(e.before[position.side]);
-    const cash = BigInt(e.cashDelta);
-    const [inputRaw, outputRaw] = e.kind === 'paired-open' ? [-cash, outcome] : [-outcome, cash];
-    if (lots !== BigInt(proof.lots) || inputRaw !== BigInt(proof.hedgeInput) ||
-        outputRaw < BigInt(proof.minHedgeOutput)) return 'paired-fill-outside-intent';
-  }
-  return null;
-}
-
 // Bound and legacy evidence never share a projection file. The API reader
 // needs neither the intent DB (which contains signed packets) nor write access.
 function openLinkedPositionStore(directory, { readOnly = false, intentDirectory } = {}) {
@@ -156,23 +100,10 @@ function openStore(directory, { readOnly, bound, proofs }) {
         db.exec('ALTER TABLE position_inbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
     });
     const get = db.prepare('SELECT * FROM positions WHERE genesis=? AND owner=? AND id=?');
-    const parse = (row) => {
-      if (digest(row.evidence) !== row.evidence_sha256) throw new Error('position evidence checksum mismatch');
-      return JSON.parse(row.evidence);
-    };
-    const conflict = (row) => refused('finalized-evidence-conflict', {
-      lastAcceptedSlot: row.slot, conflictSlot: row.conflict_slot, conflictSha256: row.conflict_sha256,
-    });
     const positionStatus = (key, nowTs = Math.floor(Date.now() / 1000)) => {
       const args = ['genesis', 'owner', 'id'].map((k) => key?.[k]);
       if (!args.every(validKey)) return refused('invalid-position-key');
-      const row = get.get(...args);
-      if (!row) return { state: 'not-found', actions: [] };
-      if (row.conflict_slot !== null) {
-        return conflict(row);
-      }
-      const view = reconcilePosition({ ...parse(row), nowTs });
-      return { ...view, source: 'stored-finalized-evidence', evidenceSha256: row.evidence_sha256 };
+      return statusFromRow(get.get(...args), nowTs);
     };
 
     // Keyset over the immutable primary key. Do not fetch or deserialize the
@@ -203,64 +134,36 @@ function openStore(directory, { readOnly, bound, proofs }) {
 
     function applyEvidence(input) {
       if (readOnly) throw new Error('position database is read-only');
-      if (!Array.isArray(input?.history) || input.history.length > MAX_EVENTS) return refused('invalid-history-size');
-      // Trusted adapters provide plain normalized JSON. Reconcile before
-      // any write and use observed chain time for this structural check.
-      const candidate = reconcilePosition({ ...input, nowTs: input.snapshot?.chainTs });
-      if (candidate.state === 'reconciliation-required') return candidate;
-      const next = canonical(input, bound);
+      const prepared = prepareEvidence(input, bound, false);
+      if (prepared.state) return prepared;
+      const { next, encoded, sha: fingerprint, entry } = prepared;
       if (bound) {
         const reason = linkedRefusal(input, next, proofs);
         if (reason) return refused(reason);
       }
-      const encoded = json(next);
-      if (Buffer.byteLength(encoded) > MAX_EVIDENCE_BYTES) return refused('invalid-history-size');
-      const fingerprint = digest(encoded);
       const { genesis, owner, id } = next.position.scope;
       const { slot } = next.snapshot;
       const key = [genesis, owner, id];
-      const entry = candidate.pairedReceipts.open.signature;
 
-      // Serialize read + comparison + write across API and worker processes.
-      {
-        const old = get.get(...key);
-        let result;
-        if (!old) {
-          const insert = db.prepare(`INSERT INTO positions
-            (genesis,owner,id,entry,slot,evidence,evidence_sha256) VALUES(?,?,?,?,?,?,?)
-            ON CONFLICT(genesis,entry) DO NOTHING`);
-          result = insert.run(...key, entry, slot, encoded, fingerprint).changes
-            ? { state: 'recorded', slot, evidenceSha256: fingerprint }
-            : refused('entry-already-linked');
-        } else if (old.conflict_slot !== null) {
-          result = conflict(old);
-        } else if (slot < old.slot) {
-          result = { state: 'ignored-regression', slot: old.slot };
-        } else {
-          const before = parse(old);
-          if (slot === old.slot && encoded === old.evidence) {
-            result = { state: 'unchanged', slot, evidenceSha256: fingerprint };
-          } else if (
-            slot === old.slot ||
-            json(next.position) !== json(before.position) ||
-            next.snapshot.ordering !== before.snapshot.ordering ||
-            next.snapshot.chainTs < before.snapshot.chainTs ||
-            json(next.history.filter((event) => event.slot <= old.slot)) !== json(before.history) ||
-            next.history.some((event) => event.slot > old.slot && event.chainTs < before.snapshot.chainTs)
-          ) {
-            // Complete finalized history cannot be rewritten by later data.
-            // Keep the accepted evidence but stop projecting it until reviewed.
-            db.prepare('UPDATE positions SET conflict_slot=?,conflict_sha256=? WHERE genesis=? AND owner=? AND id=?')
-              .run(slot, fingerprint, ...key);
-            result = conflict({ ...old, conflict_slot: slot, conflict_sha256: fingerprint });
-          } else {
-            db.prepare('UPDATE positions SET slot=?,evidence=?,evidence_sha256=? WHERE genesis=? AND owner=? AND id=?')
-              .run(slot, encoded, fingerprint, ...key);
-            result = { state: 'recorded', slot, evidenceSha256: fingerprint };
-          }
-        }
-        return result;
+      // The surrounding transaction serializes read + comparison + write.
+      const old = get.get(...key);
+      if (!old) {
+        const insert = db.prepare(`INSERT INTO positions
+          (genesis,owner,id,entry,slot,evidence,evidence_sha256) VALUES(?,?,?,?,?,?,?)
+          ON CONFLICT(genesis,entry) DO NOTHING`);
+        return insert.run(...key, entry, slot, encoded, fingerprint).changes
+          ? { state: 'recorded', slot, evidenceSha256: fingerprint }
+          : refused('entry-already-linked');
       }
+      const { write, result } = decideUpdate(old, prepared);
+      if (write === 'conflict') {
+        db.prepare('UPDATE positions SET conflict_slot=?,conflict_sha256=? WHERE genesis=? AND owner=? AND id=?')
+          .run(slot, fingerprint, ...key);
+      } else if (write === 'advance') {
+        db.prepare('UPDATE positions SET slot=?,evidence=?,evidence_sha256=? WHERE genesis=? AND owner=? AND id=?')
+          .run(slot, encoded, fingerprint, ...key);
+      }
+      return result;
     }
 
     // Private normalized evidence only. Queue and projection share the same
@@ -270,25 +173,6 @@ function openStore(directory, { readOnly, bound, proofs }) {
     function retryExhausted(sha, input) {
       if (typeof sha !== 'string' || !/^[0-9a-f]{64}$/.test(sha)) return refused('invalid-inbox-digest');
       return queueEvidence(input, sha);
-    }
-
-    function prepareEvidence(input) {
-      if (!Array.isArray(input?.history) || input.history.length > MAX_EVENTS) return refused('invalid-history-size');
-      const view = reconcilePosition({ ...input, nowTs: input.snapshot?.chainTs });
-      if (view.state === 'reconciliation-required') return view;
-      // Do not collapse duplicate events with differing message hashes.
-      for (const e of input.history) {
-        if (isPaired(e) && (typeof e.messageHash !== 'string' || !/^[0-9a-f]{64}$/.test(e.messageHash)))
-          return refused('missing-paired-message-hash');
-      }
-      const next = canonical(input, true);
-      const hashes = new Map(next.history.filter(isPaired).map(e => [json([e.signature, e.ix]), e.messageHash]));
-      if (input.history.some(e => isPaired(e) && hashes.get(json([e.signature, e.ix])) !== e.messageHash))
-        return refused('conflicting-paired-message-hash');
-      const encoded = json(next);
-      if (Buffer.byteLength(encoded) > MAX_EVIDENCE_BYTES) return refused('invalid-history-size');
-      const sha = digest(encoded);
-      return { next, encoded, sha };
     }
 
     function queueEvidence(input, retrySha) {
@@ -393,44 +277,20 @@ function openStore(directory, { readOnly, bound, proofs }) {
       const previous = get.get(...key);
       if (!previous || previous.conflict_slot !== null) return refused('no-healthy-paired-anchor');
       const saved = select.get(...key);
-      const prior = parse(previous);
-      const anchor = saved ? { signature: saved.anchor, slot: saved.anchor_slot } :
-        prior.history.findLast(isPaired);
-      if (!anchor || !Number.isSafeInteger(throughSlot) || throughSlot < previous.slot ||
-          evidence?.snapshot?.slot !== throughSlot || !Array.isArray(evidence.history) ||
-          evidence.history.length > MAX_EVENTS ||
-          key.some((v, i) => evidence.position?.scope?.[['genesis','owner','id'][i]] !== v))
-        return refused('invalid-paired-backfill-scope');
-      // Copy before awaiting RPC so the exact evidence examined is committed.
-      const prepared = prepareEvidence(evidence);
-      if (prepared.state) return prepared;
-      const input = JSON.parse(prepared.encoded);
-      const cursor = {genesis,address:owner,anchor:{signature:anchor.signature,slot:anchor.slot},
-        throughSlot:saved?.through_slot ?? previous.slot};
-      const listed = await reconcileFinalizedHistory({primary,secondary,genesis,address:owner,cursor,throughSlot,
-        pageSize: 64, maxPages: 8});
-      if (listed.state !== 'anchored-provider-agreement') return listed;
-      const events = input.history.filter(e => e.slot > cursor.throughSlot);
-      if (listed.rows.length > MAX_INDEXER_PAGE) return refused('paired-receipt-budget');
-      const bySignature = new Map(events.map(e => [e.signature,e]));
-      if (events.length !== listed.rows.length || bySignature.size !== events.length)
-        return refused('unattributed-history');
-      for (const candidate of listed.rows) {
-        const reason = await provePairedCandidate(primary,secondary,candidate,bySignature.get(candidate.signature),owner);
-        if (reason) return refused(reason);
-      }
+      const verified = await verifyPairedBackfill({ genesis, owner, id, primary, secondary, throughSlot, evidence }, previous, saved);
+      if (verified.state !== 'verified-paired-backfill') return verified;
 
       return atomic(() => {
         if (!isDeepStrictEqual(select.get(...key),saved) || !isDeepStrictEqual(get.get(...key),previous))
           return {state:'stale-paired-checkpoint'};
-        const projection = applyEvidence(input);
+        const projection = applyEvidence(verified.prepared.next);
         if (!['recorded','unchanged'].includes(projection.state)) return projection;
-        const next = listed.candidateCursor;
+        const next = verified.cursor;
         db.prepare(`INSERT INTO paired_chain_cursors (genesis,owner,id,anchor,anchor_slot,through_slot)
           VALUES (?,?,?,?,?,?) ON CONFLICT(genesis,owner,id) DO UPDATE SET
           anchor=excluded.anchor,anchor_slot=excluded.anchor_slot,through_slot=excluded.through_slot`)
           .run(...key,next.anchor.signature,next.anchor.slot,next.throughSlot);
-        return {state:'paired-history-committed',throughSlot:next.throughSlot,verifiedReceipts:events.length};
+        return {state:'paired-history-committed',throughSlot:next.throughSlot,verifiedReceipts:verified.verifiedReceipts};
       });
     }
 

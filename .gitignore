@@ -15,3 +15,6 @@ id.json
 /credentials/
 /secrets/
 /gh-token/
+
+# Signed transaction packets (including devnet).
+*.packet

@@ -551,3 +551,162 @@ test('durable linked close rolls back a failed write and persists one paper fill
   assert.equal(reopened.status(args.owner,args.id).paperLots,0);
   assert.equal((await reopened.advance({...args,intent:{...f.verified,originalSignature:'another'}})).state,'evidence-conflict');
 });
+
+const {mkdtempSync,rmSync}=require('node:fs');
+const {join}=require('node:path');
+const {tmpdir}=require('node:os');
+const {openDevnetSwapIntents}=require('../src/devnet-swap-intent.cjs');
+
+async function coordinator(t, action='buy') {
+  const f=action==='buy'?await fixture():await exitFixture(action);
+  const dir=mkdtempSync(join(tmpdir(),'hedge-devnet-intents-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const landed=f.state.statuses.value[0], receipt=f.state.tx;
+  f.state.statuses.value[0]=null;
+  f.state.tx=null;
+  const {expectedWallet:owner,originalSignature:signature,artifact}=f.verified;
+  const tx=new VersionedTransaction(receipt.transaction.message,[bs58.decode(signature)]);
+  const input={...f.verified,action,packet:tx.serialize()};
+  const state={now:(start+35)*1000,sends:0};
+  const open=()=>openDevnetSwapIntents(dir,{clock:()=>state.now});
+  const config={commitment:'confirmed',minContextSlot:artifact.simulationSlot};
+  const primary=Object.assign(f.rpc,{
+    async getBlockHeight(opts) {assert.deepEqual(opts,config);return state.height??150;},
+    async isBlockhashValid(blockhash,opts) {
+      assert.equal(blockhash,artifact.blockhash); assert.deepEqual(opts,config);
+      return {context:{slot:state.context??12360},value:state.valid??true};
+    },
+    async sendRawTransaction(bytes,opts) {
+      state.sends++;
+      assert.deepEqual(Buffer.from(bytes),Buffer.from(input.packet));
+      assert.deepEqual(opts,{skipPreflight:false,preflightCommitment:'confirmed',minContextSlot:12347,maxRetries:0});
+      if (state.loseAck) throw Error('ambiguous');
+      return state.returned??signature;
+    },
+  });
+  const advance=(store,extra={})=>store.advance({owner,signature,primary,...extra});
+  return {f,open,state,input,advance,receipt,landed,owner,signature,dir};
+}
+
+test('buy journals exact signed bytes, loses acknowledgment, then records first confirmed/finalized after restart',async t=>{
+  const c=await coordinator(t);
+  let store=c.open();
+  try {
+    assert.equal(await store.recordSigned(c.input),c.signature);
+    assert.equal(await store.recordSigned(c.input),c.signature);
+    assert.equal((await c.advance(store)).state,'signed');
+    c.state.loseAck=true;
+    assert.equal((await c.advance(store,{submit:true})).state,'submission-unresolved');
+    store.close();
+    store=c.open();
+    assert.equal((await c.advance(store,{submit:true})).state,'submission-unresolved');
+    assert.equal(c.state.sends,1);
+    c.state.now+=1200;
+    c.f.state.statuses.value[0]={...c.landed,confirmationStatus:'confirmed',confirmations:2};
+    const confirmed=await c.advance(store);
+    assert.equal(confirmed.commitment,'confirmed');
+    assert.equal(confirmed.attributedFill,false);
+    c.state.now+=2500;
+    c.f.state.statuses.value[0]=c.landed;
+    assert.equal((await c.advance(store)).attributedFill,false);
+    c.state.now+=400;
+    c.f.state.tx=c.receipt;
+    const final=await c.advance(store);
+    assert.equal(final.state,'finalized');
+    assert.equal(final.receipt.yes.deltaRaw,'1953913');
+    assert.deepEqual(final.observedTimingMs,{rpcAcknowledgment:null,confirmedOrBetter:1200,
+      finalizedStatus:3700,exactFinalizedProof:4100});
+    c.state.now+=300000;
+    c.f.state.noStatuses=true;
+    assert.deepEqual(await c.advance(store,{submit:true}),final);
+    assert.equal(c.state.sends,1);
+  } finally {store.close();}
+});
+
+test('sell races two explicit requests; one sends and neither trusts a different returned signature',async t=>{
+  const c=await coordinator(t,'sell'), a=c.open(), b=c.open();
+  try {
+    await a.recordSigned(c.input);
+    c.state.returned=bs58.encode(Buffer.alloc(64,49));
+    const results=await Promise.all([c.advance(a,{submit:true}),c.advance(b,{submit:true})]);
+    assert.deepEqual(results.map(r=>[r.signature,r.state]),[[c.signature,'submission-unresolved'],
+      [c.signature,'submission-unresolved']]);
+    assert.equal(c.state.sends,1);
+    c.state.now+=1250000; // sale proof can be recovered after expiry
+    const independent=history({...c.f.state,statuses:{...c.f.state.statuses,value:[c.landed]},tx:c.receipt},c.signature);
+    const final=await c.advance(b,{submit:true,backup:independent.rpc});
+    assert.equal(final.receipt.status,'finalized-component-sell');
+    assert.equal(final.receipt.cash.deltaRaw,'960397');
+    assert.deepEqual(final.receipt.finalizedBy,['backup']);
+    assert.equal(c.state.sends,1);
+  } finally {a.close();b.close();}
+});
+
+test('swap arm rejects wrong approval, wrong packet, stale context, expired height and wrong cluster',async t=>{
+  const c=await coordinator(t), store=c.open();
+  try {
+    await assert.rejects(store.recordSigned({...c.input,approvedHash:'f'.repeat(64)}),{code:'review-unverified'});
+    const wrong=VersionedTransaction.deserialize(c.input.packet);
+    wrong.signatures[0][0]^=1;
+    await assert.rejects(store.recordSigned({...c.input,packet:wrong.serialize()}),{code:'review-unverified'});
+    await store.recordSigned(c.input);
+    c.state.context=12346;
+    assert.equal((await c.advance(store,{submit:true})).state,'lifetime-unverified');
+    c.state.context=12360;
+    c.state.height=201;
+    assert.equal((await c.advance(store,{submit:true})).state,'expired-unsent');
+    c.state.height=150;
+    c.state.now=c.input.artifact.reviewExpiresAtMs;
+    assert.equal((await c.advance(store,{submit:true})).state,'expired-unsent');
+    c.f.state.genesis='not devnet';
+    await assert.rejects(c.advance(store,{submit:true}),{code:'wrong-cluster'});
+    assert.equal(c.state.sends,0);
+  } finally {store.close();}
+});
+
+test('status already observed on backup cannot rearm even if both providers forget it later',async t=>{
+  const c=await coordinator(t), a=c.open();
+  try {
+    await a.recordSigned(c.input);
+    const secondary={...c.f.state,statuses:{...c.f.state.statuses,value:[
+      {...c.landed,confirmationStatus:'processed',confirmations:0},
+    ]}};
+    const backup=history(secondary,c.signature).rpc;
+    assert.equal((await c.advance(a,{submit:true,backup})).state,'awaiting-proof');
+    secondary.statuses.value[0]=null;
+    assert.equal((await c.advance(a,{submit:true,backup})).state,'submission-unresolved');
+    assert.equal(c.state.sends,0);
+  } finally {a.close();}
+});
+
+test('exact finalized failure is durable but never books a fill',async t=>{
+  const c=await coordinator(t), store=c.open();
+  try {
+    await store.recordSigned(c.input);
+    assert.equal((await c.advance(store,{submit:true})).state,'submitted');
+    c.state.now+=900;
+    c.f.state.statuses.value[0]={...c.landed,err:'AccountNotFound'};
+    c.f.state.tx=c.receipt;
+    c.f.state.tx.meta.err='AccountNotFound';
+    const terminal=await c.advance(store);
+    assert.equal(terminal.state,'finalized-failed');
+    assert.equal(terminal.attributedFill,false);
+    assert.equal(terminal.receipt,undefined);
+    assert.equal(terminal.observedTimingMs.exactFinalizedProof,900);
+    assert.equal(c.state.sends,1);
+  } finally {store.close();}
+});
+
+test('if the deadline crosses after durable arming, do not send or reopen after restart',async t=>{
+  const c=await coordinator(t);
+  const a=c.open();
+  const invalidAt=c.input.artifact.reviewExpiresAtMs;
+  let checks=0;
+  const b=openDevnetSwapIntents(c.dir,{clock:()=>++checks===3?invalidAt:invalidAt-1});
+  try {
+    await a.recordSigned(c.input);
+    assert.equal((await c.advance(b,{submit:true})).reason,'dispatch-deadline-unverified');
+    assert.equal((await c.advance(a,{submit:true})).state,'submission-unresolved');
+    assert.equal(c.state.sends,0);
+  } finally {b.close();a.close();}
+});

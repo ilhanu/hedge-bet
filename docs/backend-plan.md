@@ -19,4 +19,8 @@ Data flow: Phoenix book + reviewed pm-AMM accounts → versioned snapshots → p
 ## Performance contract (targets, not results)
 Measure hot quote compute separately from HTTP, simulation, signing and landing. Initial target: p99 compute ≤5 ms and same-region cached HTTP p95 ≤50 ms at 100 quotes/s for 30 minutes on a recorded host. Benchmark recorded thin/deep books, competing strikes, a 10× expiry burst, degraded RPC and reconnect. Record p50/p95/p99, event-loop lag, RSS, stale/failed response rates and outbound RPC per quote (target zero for warm quote). Report successful and failed counts together; rejecting everything is not a pass. Compare same captures, Node version and hardware before/after optimization. Slow downstream clients get bounded queues and resnapshot, not unbounded buffers. No external latency or fill guarantees.
 
+For PostgreSQL promotion, use the [cutover acceptance checklist](backend-toolbox.md#postgresql-cutover-acceptance-checklist). Passing the disposable rehearsal does not select or authorize a hosted worker.
+
+For frontend delivery, use the [UX and integration handoff](frontend-handoff.md) to distinguish the local adapters from the browser-facing API work and live verification still needed.
+
 First milestone is one approved market with reproducible quote, final balances and replay; deploying an API is not the milestone.

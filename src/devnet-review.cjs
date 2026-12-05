@@ -48,6 +48,23 @@ function catalog(c, wallet = WALLET) {
   const terms = {schema,cluster,genesis,collateralMint,market,authority,name,rule,feed,strikeMicro,startTs,endTs,termsEvidenceSha256};
   return {terms, termsHash:hash(JSON.stringify(terms))};
 }
+// Only the separate private provisioning worker supplies this scope. It is
+// deliberately incompatible with the reviewed SOL catalog and signing parser.
+function testCatalog(c) {
+  const {NAME, TERMS}=require('./devnet-test-provision.cjs');
+  requireThat(c?.testOnly === true && c.listed === false && c.cluster === 'devnet' &&
+    c.genesis === DEVNET_GENESIS && c.collateralMint === M_USDC && c.authority === WALLET &&
+    c.name === NAME && c.testTerms === TERMS && pubkey(c.market) &&
+    typeof c.provisionSignature === 'string' && /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(c.provisionSignature) &&
+    isHash(c.provisionApprovalHash) && pos(c.provisionSlot) && pos(c.startTs) &&
+    pos(c.endTs) && c.endTs < Number.MAX_SAFE_INTEGER / 1000 && c.endTs % 900 === 0 &&
+    c.endTs-c.startTs >= 300 && c.endTs-c.startTs <= 1800,'unverified-test-provision');
+  const {testOnly,listed,cluster,genesis,collateralMint,market,authority,name,testTerms,
+    provisionSignature,provisionApprovalHash,provisionSlot,startTs,endTs}=c;
+  const terms={testOnly,listed,cluster,genesis,collateralMint,market,authority,name,testTerms,
+    provisionSignature,provisionApprovalHash,provisionSlot,startTs,endTs};
+  return {terms,termsHash:hash(JSON.stringify(terms))};
+}
 function intended(i) {
   requireThat(i?.wallet === WALLET, 'wallet-mismatch');
   requireThat(i.side === 'yes' && pos(i.premiumRaw) && i.premiumRaw <= PREMIUM_CAP && pos(i.minOutputRaw),
@@ -114,11 +131,13 @@ async function snapshot(rpc, terms, s, floor, clock) {
   requireThat(!m.resolved && m.winningSide === 0 && !m.lZero.isZero() && !m.reserveYes.isZero() &&
     !m.reserveNo.isZero() && BigInt(m.lastAccrualTs.toString()) <= BigInt(chainTs),'market-not-open');
   mint(CASH,cm); mint(s.yesMint,ym,s.market); mint(s.noMint,nm,s.market);
-  requireThat(token(s.vault,vault,CASH,s.market)>0n,'market-not-open');
-  token(s.daoCash,dao,CASH,PROTOCOL_DAO);
-  token(s.creatorCash,creator,CASH,s.creator);
-  return {began,slot,chainTs,m,cash,yes,no,
-    cashRaw:token(s.cash,cash,CASH,s.wallet,true), yesRaw:token(s.yes,yes,s.yesMint,s.wallet,true),
+  const vaultRaw=token(s.vault,vault,CASH,s.market), daoRaw=token(s.daoCash,dao,CASH,PROTOCOL_DAO);
+  requireThat(vaultRaw>0n,'market-not-open');
+  const creatorRaw=token(s.creatorCash,creator,CASH,s.creator);
+  const cashRaw=token(s.cash,cash,CASH,s.wallet,true);
+  requireThat(!terms.testOnly || (s.creatorCash.equals(s.cash) && creatorRaw===cashRaw),'token-account-mismatch');
+  return {began,slot,chainTs,m,cash,yes,no,vaultRaw,daoRaw,cashRaw,
+    yesRaw:token(s.yes,yes,s.yesMint,s.wallet,true),
     noRaw:token(s.no,no,s.noMint,s.wallet,true),
     lamports:wallet && !wallet.executable && wallet.owner.equals(SystemProgram.programId) &&
       wallet.data.length === 0 && uint(wallet.lamports) ? wallet.lamports : 0};
@@ -165,8 +184,9 @@ async function buildSwapMessage(rpc,s,direction,amountIn,minOutput,pending,block
   const swap=await PmAmmClient.readOnly(rpc,PROGRAM,CASH).ix.swap({
     signer:s.wallet,market:s.market,direction,amountIn,minOutput,
     creatorAuthority:s.creator,collateralMint:CASH});
-  const expected=[s.wallet,s.market,CASH,s.yesMint,s.noMint,s.vault,s.cash,s.yes,s.no,s.daoCash,s.creatorCash,TOKEN_PROGRAM_ID];
+  const expected=[s.wallet,s.market,CASH,s.yesMint,s.noMint,s.vault,s.cash,s.yes,s.no,s.daoCash,s.creator.equals(s.wallet)?PROGRAM:s.creatorCash,TOKEN_PROGRAM_ID];
   requireThat(swap.programId.equals(PROGRAM) && swap.keys.length === expected.length &&
+    (!s.creator.equals(s.wallet) || swap.keys[10].isWritable===false) &&
     swap.keys.every((k,i)=>k.pubkey.equals(expected[i]) && k.isSigner === (i===0)),'instruction-mismatch');
   return new TransactionMessage({payerKey:s.wallet,recentBlockhash:blockhash,instructions:[
     ComputeBudgetProgram.setComputeUnitLimit({units:CU_CAP}),...setup,swap]}).compileToLegacyMessage();
@@ -219,8 +239,37 @@ async function rebuildDevnetExitReview(r, expectedWallet, action) {
     ComputeBudgetProgram.setComputeUnitLimit({units:CU_CAP}),ix]}).compileToLegacyMessage();
   return {message,scope:s};
 }
-async function prepareSwap(rpc,c,quote,clock,selling) {
-  const {terms,termsHash}=catalog(c), intent=selling?intendedSell(quote):intended(quote), s=scope(terms);
+// The store supplies the original finalized provision, never caller-asserted SOL terms.
+async function rebuildDevnetTestSwapReview(r, provision, action) {
+  const {terms,termsHash}=testCatalog(provision);
+  const s=scope(terms);
+  const selling=action==='sell';
+  requireThat((selling ? r.action==='sell' : action==='buy' && !Object.hasOwn(r,'action')) &&
+    r.feePayer===WALLET && r.termsHash===termsHash && hash(JSON.stringify(r.terms))===termsHash &&
+    r.creatorFeeAccount===null && r.protocolFeeAccount===key(s.daoCash) && r.marketVault===key(s.vault) &&
+    pos(r.feeLamports) && r.feeLamports<=FEE_CAP && uint(r.maxAtaRentLamports) &&
+    r.maxAtaRentLamports<=RENT_CAP && pubkey(r.blockhash) && Array.isArray(r.createOutcomeAccounts) &&
+    pos(r.sourceSlot) && r.sourceSlot>=terms.provisionSlot && r.simulationSlot>=r.sourceSlot &&
+    r.reviewExpiresAtMs>terms.startTs*1000 && r.reviewExpiresAtMs<=terms.endTs*1000-CUTOFF_BUFFER_MS,
+    'review-mismatch');
+  const pending=[[s.yesMint,s.yes],[s.noMint,s.no]].filter(([,a])=>r.createOutcomeAccounts.includes(key(a)));
+  requireThat(pending.length===r.createOutcomeAccounts.length && pending.every(([,a],i)=>key(a)===r.createOutcomeAccounts[i]) &&
+    (r.maxAtaRentLamports>0)===(pending.length>0),'review-mismatch');
+  let message;
+  if(selling) {
+    requireThat(!pending.length && r.cashAccount===key(s.cash) && r.yesAccount===key(s.yes) &&
+      r.noAccount===key(s.no) && pos(r.sellYesRaw) && pos(r.minCashRaw),'review-mismatch');
+    message=await buildSwapMessage({},s,'yesToUsdc',r.sellYesRaw,r.minCashRaw,[],r.blockhash);
+  } else {
+    requireThat(r.sourceCash===key(s.cash) && r.destinationYes===key(s.yes) && r.noAccount===key(s.no) &&
+      r.outcomeMint===key(s.yesMint) && pos(r.premiumRaw) && r.premiumRaw<=PREMIUM_CAP && pos(r.minYesRaw),
+      'review-mismatch');
+    message=await buildBuyMessage({},s,{premiumRaw:r.premiumRaw,minOutputRaw:r.minYesRaw},pending,r.blockhash);
+  }
+  return {message,scope:s};
+}
+async function prepareSwap(rpc,c,quote,clock,selling,testOnly=false) {
+  const {terms,termsHash}=(testOnly ? testCatalog : catalog)(c), intent=selling?intendedSell(quote):intended(quote), s=scope(terms);
   requireThat(selling || !Object.hasOwn(quote,'action'),'quote-action-mismatch');
   const started=clock();
   const maxDeadline=terms.endTs*1000-CUTOFF_BUFFER_MS;
@@ -229,13 +278,14 @@ async function prepareSwap(rpc,c,quote,clock,selling) {
     liveClock(terms,now);
     requireThat(now>=started && now<quote.expiresAtMs && now<started+REVIEW_MS,'stale-quote');
   };
-  requireThat(quote.status === 'component-quote' && quote.cluster === 'devnet' && quote.termsHash === termsHash &&
+  requireThat(quote.status === (testOnly ? 'test-only-component-quote' : 'component-quote') && quote.cluster === 'devnet' && quote.termsHash === termsHash &&
     quote.market === terms.market,'quote-market-mismatch');
   requireThat(uint(quote.sourceSlot) && uint(quote.snapshotStartedMs) && quote.snapshotStartedMs<=started &&
     quote.expiresAtMs === Math.min(quote.snapshotStartedMs+QUOTE_MS,maxDeadline),'stale-quote');
   fresh();
   const snap=await snapshot(rpc,terms,s,quote.sourceSlot,clock);
   fresh();
+  if(testOnly) verifyTestHoldings(snap,intent,selling);
   if(!selling) requireThat(snap.cashRaw>=BigInt(intent.premiumRaw),'insufficient-musdc');
   const pricing=selling?estimateSell(snap,intent):estimate(snap,intent);
   const pending=selling?[]:[[s.yesMint,s.yes,snap.yes],[s.noMint,s.no,snap.no]].filter(row=>!row[2]);
@@ -250,7 +300,7 @@ async function prepareSwap(rpc,c,quote,clock,selling) {
     sellYesRaw:intent.sellYesRaw,sellYes:fmt(intent.sellYesRaw),minCashRaw:intent.minCashRaw,
     minCashMUsdc:fmt(intent.minCashRaw)}:null;
   const sharedFields={feePayer:WALLET,marketVault:key(s.vault),protocolFeeAccount:key(s.daoCash),
-    creatorFeeAccount:key(s.creatorCash),maxAtaRentLamports:rent,createOutcomeAccounts:pending.map(([,a])=>key(a)),
+    creatorFeeAccount:testOnly?null:key(s.creatorCash),maxAtaRentLamports:rent,createOutcomeAccounts:pending.map(([,a])=>key(a)),
     blockhash:bh.blockhash,terms,termsHash};
   const message=selling?await buildSwapMessage(rpc,s,'yesToUsdc',intent.sellYesRaw,intent.minCashRaw,[],bh.blockhash)
     :await buildBuyMessage(rpc,s,intent,pending,bh.blockhash);
@@ -260,17 +310,34 @@ async function prepareSwap(rpc,c,quote,clock,selling) {
   requireThat(pos(fee.value) && fee.value<=FEE_CAP,'fee-unavailable');
   requireThat(snap.lamports>=fee.value+rent,'insufficient-sol');
   fresh();
+  const observed=[s.cash,s.yes,s.no,...(testOnly?[s.vault,s.daoCash]:[])];
   const {context:simCtx,value:sim}=await rpc.simulateTransaction(tx,{
     sigVerify:false,replaceRecentBlockhash:false,commitment:COMMITMENT,minContextSlot:feeSlot,
-    accounts:{encoding:'base64',addresses:[s.cash,s.yes,s.no].map(key)}});
+    accounts:{encoding:'base64',addresses:observed.map(key)}});
   const simSlot=confirmedSlot(simCtx,feeSlot);
   requireThat(sim?.err === null && pos(sim.unitsConsumed) && sim.unitsConsumed <= CU_CAP,'simulation-refused');
-  requireThat(sim.accounts?.length === 3,'simulation-deltas-mismatch');
-  const [postCash,postYes,postNo]=sim.accounts.map(postAccount);
+  requireThat(sim.accounts?.length === observed.length,'simulation-deltas-mismatch');
+  const [postCash,postYes,postNo,postVault,postDao]=sim.accounts.map(postAccount);
   const cashDelta=token(s.cash,postCash,CASH,s.wallet)-snap.cashRaw;
   const yesDelta=token(s.yes,postYes,s.yesMint,s.wallet)-snap.yesRaw;
+  let testAccounting={};
+  if(testOnly) {
+    // The SDK marks the optional creator ATA absent for a self-trade.
+    // The creator's share stays with the payer; gross input is not net debit.
+    const vaultDelta=token(s.vault,postVault,CASH,s.market)-snap.vaultRaw;
+    const daoDelta=token(s.daoCash,postDao,CASH,PROTOCOL_DAO)-snap.daoRaw;
+    const gross=selling?0n:BigInt(intent.premiumRaw);
+    const creatorFeeRetained=gross+cashDelta;
+    requireThat(daoDelta>=0n && cashDelta+vaultDelta+daoDelta===0n &&
+      (selling?vaultDelta<0n && daoDelta<=-vaultDelta*2n/100n
+        :vaultDelta>0n && creatorFeeRetained>=0n && creatorFeeRetained+daoDelta<=gross*2n/100n),
+      'simulation-deltas-mismatch');
+    testAccounting={vaultDeltaRaw:String(vaultDelta),daoCreditRaw:String(daoDelta),
+      ...(selling?{}:{grossDebitRaw:String(gross),creatorFeeRetainedRaw:String(creatorFeeRetained)})};
+  }
   requireThat((selling?yesDelta===-BigInt(intent.sellYesRaw) && cashDelta>=BigInt(intent.minCashRaw)
-    :cashDelta===-BigInt(intent.premiumRaw) && yesDelta>=BigInt(intent.minOutputRaw)) &&
+    :(testOnly ? cashDelta<0n : cashDelta===-BigInt(intent.premiumRaw)) &&
+      yesDelta>=BigInt(intent.minOutputRaw)) &&
     token(s.no,postNo,s.noMint,s.wallet)===snap.noRaw,'simulation-deltas-mismatch');
   const height=await rpc.getBlockHeight({commitment:COMMITMENT,minContextSlot:simSlot});
   requireThat(uint(height) && bh.lastValidBlockHeight-height>=15,'blockhash-unavailable');
@@ -280,12 +347,30 @@ async function prepareSwap(rpc,c,quote,clock,selling) {
     premiumRaw:intent.premiumRaw,premiumMUsdc:fmt(intent.premiumRaw),minYesRaw:intent.minOutputRaw,minYes:fmt(intent.minOutputRaw)};
   const simulation=selling?{yesDebitRaw:String(-yesDelta),cashCreditRaw:String(cashDelta)}
     :{debitRaw:String(-cashDelta),yesCreditRaw:String(yesDelta)};
-  const review = {status:'unsigned-review',approvalGranted:false,componentOnly:true,perpLeg:false,...sharedFields,
+  const review = {status:testOnly?'unsigned-devnet-test-only-swap-review':'unsigned-review',approvalGranted:false,componentOnly:true,perpLeg:false,...sharedFields,
     ...(selling?sellFields:buyFields),...pricing,feeLamports:fee.value,sourceSlot:snap.slot,simulationSlot:simSlot,
-    simulation:{...simulation,unitsConsumed:sim.unitsConsumed},lastValidBlockHeight:bh.lastValidBlockHeight,
+    simulation:{...simulation,...testAccounting,unitsConsumed:sim.unitsConsumed},lastValidBlockHeight:bh.lastValidBlockHeight,
     reviewExpiresAtMs:Math.min(quote.expiresAtMs,started+REVIEW_MS),messageHash:hash(bytes)};
   return {...review,reviewHash:hash(JSON.stringify(review)),messageBase64:bytes.toString('base64')};
 }
+function verifyTestHoldings(snap,intent,selling) {
+  requireThat(snap.noRaw===0n && (selling ?
+    snap.yesRaw===BigInt(intent.sellYesRaw) : snap.yesRaw===0n),
+  'unexpected-test-holdings');
+}
+async function reviewDevnetTestSwap(rpc,c,input,clock=Date.now,{minSourceSlot=c?.provisionSlot}={}) {
+  const {terms,termsHash}=testCatalog(c);
+  const selling=input?.action==='sell';
+  requireThat(selling || input?.action==='buy','invalid-amount-or-side');
+  const intent=selling?intendedSell(input):intended(input);
+  requireThat(pos(minSourceSlot) && minSourceSlot>=terms.provisionSlot,'review-mismatch');
+  const snap=await snapshot(rpc,terms,scope(terms),minSourceSlot,clock);
+  verifyTestHoldings(snap,intent,selling);
+  const quote={status:'test-only-component-quote',cluster:'devnet',...intent,termsHash,market:terms.market,
+    sourceSlot:snap.slot,sourceChainTs:snap.chainTs,snapshotStartedMs:snap.began,
+    expiresAtMs:Math.min(snap.began+QUOTE_MS,terms.endTs*1000-CUTOFF_BUFFER_MS)};
+  return prepareSwap(rpc,terms,quote,clock,selling,true);
+}
 const prepareDevnetBuy=(rpc,c,q,clock=Date.now)=>prepareSwap(rpc,c,q,clock,false);
 const prepareDevnetSell=(rpc,c,q,clock=Date.now)=>prepareSwap(rpc,c,q,clock,true);
-module.exports={validateDevnetMarketTerms:catalog,DEVNET_REVIEW_CUTOFF_MS:CUTOFF_BUFFER_MS,quoteDevnetBuy,prepareDevnetBuy,quoteDevnetSell,prepareDevnetSell,rebuildDevnetBuyReview,rebuildDevnetExitReview,ReviewRefused,WALLET};
+module.exports={validateDevnetMarketTerms:catalog,DEVNET_REVIEW_CUTOFF_MS:CUTOFF_BUFFER_MS,quoteDevnetBuy,prepareDevnetBuy,quoteDevnetSell,prepareDevnetSell,rebuildDevnetBuyReview,rebuildDevnetExitReview,rebuildDevnetTestSwapReview,reviewDevnetTestSwap,ReviewRefused,WALLET};

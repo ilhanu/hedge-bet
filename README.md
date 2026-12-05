@@ -59,3 +59,9 @@ Research checked December 3, 2026. Confirmed event: the Solana Foundation’s [P
 ## Backend toolbox
 
 See the [backend toolbox runbook](docs/backend-toolbox.md) for the Rise WebSocket paper lab, live devnet quotes, receipt journal, sizing and liquidity sweeps, replay commands, RPC boundaries, and contract test plan. The lab records separate paper fills and devnet observations; it does not send transactions or claim atomic execution.
+
+## Development progress
+
+- [Development plan](docs/backend-plan.md) — build sequence and acceptance gates.
+- [Batch log](docs/workbatches.md) — chronological checkpoints, verification results, and remaining work.
+- [Frontend handoff](docs/frontend-handoff.md) — user journeys, API wiring, and acceptance tests.

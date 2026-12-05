@@ -47,9 +47,9 @@ function positionStatusHttp({ positionStatus, listPositions, authenticate, genes
             (rawLimit !== undefined && (!/^[1-9][0-9]?$/.test(rawLimit) || Number(rawLimit) > MAX_POSITION_PAGE))) {
           return badPage();
         }
-        return send(200, listPositions({ genesis, owner, after, limit: rawLimit === undefined ? undefined : Number(rawLimit) }));
+        return send(200, await listPositions({ genesis, owner, after, limit: rawLimit === undefined ? undefined : Number(rawLimit) }));
       }
-      const result = positionStatus({ genesis, owner, id: route[1] });
+      const result = await positionStatus({ genesis, owner, id: route[1] });
       if (result.state === 'not-found') return send(404, { state: 'not-found' });
       if (result.state === 'reconciliation-required') return send(409, {
         state: result.state, reason: result.reason, lastAcceptedSlot: result.lastAcceptedSlot, actions: [],

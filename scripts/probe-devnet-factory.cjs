@@ -2,11 +2,12 @@
 // Research only. No signing interface, no network writes, no liquidity, no
 // published terms, no reusable transaction bytes in the output.
 const {AccountLayout,TOKEN_PROGRAM_ID,getAssociatedTokenAddressSync,createAssociatedTokenAccountIdempotentInstruction}=require('@solana/spl-token');
-const {createHash,randomBytes} = require('node:crypto');
+const {randomBytes} = require('node:crypto');
 const {BorshAccountsCoder,convertIdlToCamelCase} = require('@anchor-lang/core');
 const {PmAmmClient,PROTOCOL_DAO,deriveMarketPda,deriveMarketVault,deriveYesMint,deriveNoMint} = require('@pm-amm/sdk');
 const {Connection,PublicKey,SYSVAR_CLOCK_PUBKEY,ComputeBudgetProgram,TransactionMessage,VersionedTransaction} = require('@solana/web3.js');
 const {DEVNET_RPC,DEVNET_GENESIS,PM_PROGRAM,M_USDC} = require('../src/venues.cjs');
+const provision=require('../src/devnet-test-provision.cjs');
 const {WALLET} = require('../src/devnet-review.cjs');
 const {ladderExpiries}=require('../src/market-routing.cjs');
 const {factoryWindowAt,WINDOW_SECONDS} = require('../src/factory-window.cjs');
@@ -87,14 +88,14 @@ async function main() {
   if (['--swap-smoke','--provision-review'].includes(process.argv[2])) {
     // Deliberately separate from the SOL hedge catalog. Fixed test terms:
     // no oracle or SOL claim; creator resolves NO if this market is ever persisted.
-    const marketId=BigInt(randomBytes(6).readUIntLE(0,6));
+    const marketId=BigInt(randomBytes(6).readUIntLE(0,6) || 1);
     const market=deriveMarketPda(program,marketId);
     const vault=deriveMarketVault(program,market),yes=deriveYesMint(program,market),no=deriveNoMint(program,market);
     const ata=(mint,owner)=>getAssociatedTokenAddressSync(mint,owner,true);
     const traderCash=ata(cash,authority),traderYes=ata(yes,authority),traderNo=ata(no,authority),daoCash=ata(cash,PROTOCOL_DAO);
-    const seed=10_000_000n,premium=1_000_000n,minYes=1_000_000n,minCash=900_000n;
+    const seed=provision.SEED_RAW,premium=1_000_000n,minYes=1_000_000n,minCash=900_000n;
     const init=await client.ix.initializeMarket({authority,marketId,endTs,
-      name:'TEST ONLY - fixed NO, no SOL settlement',initialPriceBps:5000,collateralMint:cash});
+      name:provision.NAME,initialPriceBps:5000,collateralMint:cash});
     const deposit=await client.ix.depositLiquidity({signer:authority,market,amount:seed,collateralMint:cash});
     const setup=[
       ComputeBudgetProgram.setComputeUnitLimit({units:1_400_000}),init,deposit,
@@ -103,9 +104,9 @@ async function main() {
       createAssociatedTokenAccountIdempotentInstruction(authority,daoCash,PROTOCOL_DAO,cash)
     ];
     if (process.argv[2]==='--provision-review') {
-      // Only create + seed. No outcome ATAs, swap, or signing packet.
-      const message=new TransactionMessage({payerKey:authority,recentBlockhash:bh.blockhash,
-        instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:1_000_000}),init,deposit]}).compileToLegacyMessage();
+      // Only create + seed. No outcome ATAs, swap, or signed packet.
+      const { message }=await provision.buildTestProvision({marketId:String(marketId),endTs,blockhash:bh.blockhash});
+      const reviewedAtMs=Date.now();
       const addresses=[market,vault,traderCash,authority].map(address);
       const pre=await rpc.getMultipleAccountsInfoAndContext([market,vault,traderCash,authority],
         {commitment:COMMITMENT,minContextSlot:bhContext.slot});
@@ -144,15 +145,21 @@ async function main() {
       const payerData=bytes(postPayer,address(PublicKey.default));
       const solDebit=oldPayer.lamports-postPayer.lamports;
       check(payerData.length===0&&Number.isSafeInteger(solDebit)&&solDebit>=fee.value,'unexpected simulated payer debit');
-      console.log(JSON.stringify({kind:'unsigned-devnet-test-only-provision-review',cluster:'devnet',genesis:DEVNET_GENESIS,
-        testTerms:'Fixed NO if resolved; no SOL settlement; never admit to hedge catalog',
+      const review={kind:provision.KIND,cluster:'devnet',genesis:DEVNET_GENESIS,
+        testTerms:provision.TERMS,
         payer:WALLET,authority:WALLET,program:PM_PROGRAM,collateralMint:M_USDC,marketId:String(marketId),
         market:address(market),sourceCash:address(traderCash),vault:address(vault),yesMint:address(yes),noMint:address(no),
         simulatedStartTs:from,endTs,cashDebitRaw:String(debit),vaultAfterRaw:String(vaultAfter),
         feeLamports:fee.value,simulatedRentLamports:solDebit-fee.value,simulatedTotalLamports:solDebit,
         simulationSlot:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,lastValidBlockHeight:bh.lastValidBlockHeight,
-        messageSha256:createHash('sha256').update(message.serialize()).digest('hex'),
-        signed:false,persisted:false,listed:false},null,2));
+        blockhash:bh.blockhash,reviewedAtMs,reviewExpiresAtMs:reviewedAtMs+provision.REVIEW_MAX_MS,
+        messageSha256:provision.digest(message.serialize()),signed:false,persisted:false,listed:false};
+      const reviewHash=provision.digest(JSON.stringify(review));
+      const artifact={...review,reviewHash,messageBase64:Buffer.from(message.serialize()).toString('base64')};
+      // This only checks internal consistency. An operator must independently approve
+      // the digest before any future sign-only flow; the producer cannot approve it.
+      await provision.parseTestProvisionReview(artifact,reviewHash);
+      console.log(JSON.stringify(artifact,null,2));
       return;
     }
     const swap=(direction,amountIn,minOutput)=>client.ix.swap({signer:authority,market,direction,

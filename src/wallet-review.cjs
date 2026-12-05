@@ -27,11 +27,11 @@ class WalletReviewRefused extends Error {
   constructor(code) { super(advice[code]); this.code = code; }
 }
 const refuse = code => { throw new WalletReviewRefused(code); };
-function parseReview(artifact, approvedHash) {
+function parseComponentReview(artifact, approvedHash, status) {
   if (!isHash(approvedHash)) refuse('approval-required');
   const { reviewHash, messageBase64, ...review } = artifact ?? {};
   if (approvedHash !== reviewHash) refuse('approval-required');
-  if (review.status !== 'unsigned-review' || review.approvalGranted !== false ||
+  if (review.status !== status || review.approvalGranted !== false ||
       review.componentOnly !== true || review.perpLeg !== false || review.terms?.cluster !== 'devnet' ||
       review.terms.genesis !== DEVNET_GENESIS || digest(JSON.stringify(review)) !== approvedHash ||
       !uint(review.reviewExpiresAtMs) || !uint(review.lastValidBlockHeight) || !uint(review.simulationSlot) ||
@@ -51,6 +51,9 @@ function parseReview(artifact, approvedHash) {
     refuse('review-mismatch');
   return { review, bytes, message };
 }
+const parseReview = (artifact, approvedHash) => parseComponentReview(artifact, approvedHash, 'unsigned-review');
+const parseTestSwapReview = (artifact, approvedHash) =>
+  parseComponentReview(artifact, approvedHash, 'unsigned-devnet-test-only-swap-review');
 function verifyMessageSignature(bytes, message, signature) {
   if (!(signature instanceof Uint8Array) || signature.length !== 64) return false;
   const signer = createPublicKey({ format:'der',type:'spki',key:Buffer.concat([
@@ -69,6 +72,7 @@ function inspectResponse(response, bytes, message) {
   } catch { refuse('invalid-wallet-response'); }
   if (tx.version !== 'legacy' || !bytes.equals(Buffer.from(tx.message.serialize()))) refuse('message-substituted');
   if (tx.signatures.length !== 1 || !verifyMessageSignature(bytes,message,tx.signatures[0])) refuse('invalid-wallet-response');
+  return packet;
 }
 
 // wallet.session() returns { account, chain: 'solana:devnet', signal } or null.
@@ -78,14 +82,15 @@ function inspectResponse(response, bytes, message) {
 // user rejection to USER_REJECTED (or numeric 4001).
 // readLifetime is read-only and returns { genesis, slot, blockHeight, valid } for
 // the SAME observed context and exact blockhash; no raw RPC object is accepted.
-function makeWalletReviewProbe({ wallet, readLifetime, clock = Date.now }) {
+function makeReviewedSigningBoundary({ wallet, readLifetime, clock = Date.now }, parse, maxMs, result) {
   let active = false;
   return async function probe(artifact, approvedHash) {
     if (active) refuse('wallet-busy');
-    const { review, bytes, message } = parseReview(artifact,approvedHash);
+    const { review, bytes, message } = await parse(artifact,approvedHash,clock());
+    if (active) refuse('wallet-busy');
     const started = clock();
     const remaining = review.reviewExpiresAtMs-started;
-    if (!uint(started) || remaining <= 0 || remaining > REVIEW_MAX_MS) refuse('review-expired');
+    if (!uint(started) || remaining <= 0 || remaining > maxMs) refuse('review-expired');
     const first = wallet.session(), signal = first?.signal;
     if (!(signal instanceof AbortSignal) || signal.aborted) refuse('wallet-disconnected');
     let cancellation, minSlot = review.simulationSlot, minHeight = 0;
@@ -139,9 +144,9 @@ function makeWalletReviewProbe({ wallet, readLifetime, clock = Date.now }) {
           if (finished) active = false;
         }
         check();
-        inspectResponse(reply,bytes,message);
+        const packet = inspectResponse(reply,bytes,message);
         await checkLifetime();
-        return { status:'wallet-signature-verified',submitted:false,componentOnly:true,messageHash:review.messageHash };
+        return result(review,packet);
       };
       return await Promise.race([cancelled,work()]);
     } finally {
@@ -154,4 +159,8 @@ function makeWalletReviewProbe({ wallet, readLifetime, clock = Date.now }) {
     }
   };
 }
-module.exports = { makeWalletReviewProbe, WalletReviewRefused, parseReview, verifyMessageSignature };
+function makeWalletReviewProbe(options) {
+  return makeReviewedSigningBoundary(options,parseReview,REVIEW_MAX_MS,review =>
+    ({status:'wallet-signature-verified',submitted:false,componentOnly:true,messageHash:review.messageHash}));
+}
+module.exports = { makeReviewedSigningBoundary, makeWalletReviewProbe, WalletReviewRefused, parseReview, parseTestSwapReview, verifyMessageSignature };

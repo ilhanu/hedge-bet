@@ -155,3 +155,25 @@ test('a real prompt timeout cannot be bypassed by a late lifetime read',async()=
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(f.calls,['lifetime']);
 });
+
+test('trusted signing boundary returns only the packet copied and verified before the second lifetime check',async()=>{
+  const { makeReviewedSigningBoundary, parseReview } = require('../src/wallet-review.cjs');
+  const review = artifact();
+  const controller = new AbortController();
+  const session = {account:owner.publicKey.toBase58(),chain:'solana:devnet',signal:controller.signal};
+  let reply, original;
+  const boundary = makeReviewedSigningBoundary({
+    wallet:{session:()=>session,signTransaction:async packet=>{
+      reply=signed(VersionedTransaction.deserialize(packet));
+      original=Buffer.from(reply);
+      return reply;
+    }},
+    readLifetime:async()=>{
+      if(reply) reply.fill(0);
+      return {genesis:DEVNET_GENESIS,slot:101,blockHeight:150,valid:true};
+    },
+    clock:()=>now,
+  },parseReview,20_000,(_review,packet)=>packet);
+  assert.deepEqual(await boundary(review,review.reviewHash),original);
+  assert.ok(reply.every(x=>x===0));
+});
