@@ -40,6 +40,7 @@ async function freshPage() {
   if (process.env.E2E_TRACE) { // E2E_TRACE=1: log API traffic with wall-clock times, to debug time-of-day failures
     const log = (...a) => console.log('[trace]', new Date().toISOString().slice(11, 23), ...a);
     page.on('response', async r => { if (/\/v1\/(quotes|intents)/.test(r.url())) { let j = {}; try { j = await r.json(); } catch { /* streamed or truncated */ } log(r.request().method(), new URL(r.url()).pathname, r.status(), j.state ?? '', j.reason ?? j.code ?? ''); } });
+    page.on('request', r => { if (r.method() === 'POST' && /\/v1\/quotes/.test(r.url())) log('REQ', new URL(r.url()).pathname, r.postData()); });
     page.on('requestfailed', r => log('FAILED', new URL(r.url()).pathname, r.failure()?.errorText));
     page.on('console', m => log('console', m.type(), m.text().slice(0, 200)));
     page.on('pageerror', e => log('pageerror', String(e)));
