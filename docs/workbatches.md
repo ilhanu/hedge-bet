@@ -364,3 +364,15 @@ Improve the user-facing workflow first through the backend API/CLI: human-readab
       - The strike-equality rule moved from the ticket to the review step ("Exactly $Z does not pay") and stays in Details.
     - **Bug fixed.** A manual refresh did not cancel a still-scheduled automatic quote. That stale request could replace a newer result, for example an "unavailable" notice. This was the root cause of the paused/successor flake recorded in checkpoint 94, which is now closed.
     - **Verification:** 203 node tests passed. App type-check and build clean. 10/10 browser journeys passed in two consecutive full runs, plus the formerly flaky journey 3/3 alone. A new slider journey checks the 50% default, that more hedge costs more and pays more, keyboard control, and `aria-valuetext`. Screenshots were checked in Night, Day and at a 390 px phone width, with no page errors or horizontal overflow. Still fixture-only: no devnet transaction, real wallet or hosted API.
+
+96. **Where the money goes (fixture app, Dec 5).** Ilhan asked to show how much goes into the perp and how much USDC goes into the prediction market.
+    - **Ticket.** A "Where your money goes" box sits under the summary sentence. It shows the total, a two-colour split bar, and two rows:
+      - **Perp** (long blue): margin (notional ÷ leverage) plus the entry taker fee, marked paper.
+      - **Hedge** (green): the mUSDC premium that buys the YES/NO outcome token in the prediction market.
+    - Each row shows its share of the total. The split treats 1 mUSDC as $1, and each leg keeps its own unit.
+    - **Review step.** The perp line states the margin and fee. It also says this wallet approval pays only the hedge, because the perp is a paper trade in this mode.
+    - **Verification:** 203 node tests passed. App type-check and build clean. The open journey now checks that both legs get money and that perp + hedge = total (to the cent). It also checks that the hedge amount matches the sentence and that the review shows the perp margin.
+      - Browser runs: 3 consecutive full runs at 10/10.
+      - One earlier full run failed 5/10 (journeys 1–4 and 10). It started about 110 s before the 15:00 UTC boundary, so it ran inside the 90 s entry cutoff; its log was not kept.
+      - Pinning the fixture clock 80 s and 93 s before a boundary did not reproduce it for journeys 1–4. Journeys 6 and 10 can't be pinned that way, because they compute times from the wall clock.
+      - Recorded as an open, unexplained failure. A likely next step is to make every journey's clock fixture-relative and run it across the entry cutoff.

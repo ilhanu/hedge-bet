@@ -178,6 +178,7 @@ function Summary({ quote: q, stale }: { quote: Quote; stale: boolean }) {
       <p className="app-lede">
         Hedge costs <strong>{fmt(m.premium)} mUSDC</strong>. It pays at least <strong>{fmt(m.payout)} mUSDC</strong> if SOL ends {side === 'long' ? 'below' : 'at or above'} <strong>{usd(m.strike)}</strong> at {at} UTC.
       </p>
+      <Allocation quote={q} />
       <div className="app-cases">
         <Case tone="bad" icon={side === 'long' ? 'arrow-down' : 'arrow-up'} title={`SOL to ${usd(bad)}`} main={signedUsd(m.with(bad))} sub={`vs ${signedUsd(m.without(bad))} unhedged`} />
         <Case tone="flat" icon="clock" title={`SOL stays ${usd(m.entry)}`} main={signedUsd(m.with(m.entry))} sub="fees + hedge cost" />
@@ -187,6 +188,38 @@ function Summary({ quote: q, stale }: { quote: Quote; stale: boolean }) {
       {liqFirst
         ? <Notice tone="danger" title="You could be liquidated before the hedge pays">At {q.perp.leverage}x that happens around {usd(m.liq)}. Lower the leverage under More options.</Notice>
         : <p className="hb-caption app-foot"><Icon name="info" size={14} /> The hedge pays at {at} UTC only, so it can't stop a liquidation before then (around {usd(m.liq)}). The perp is a simulated paper trade.</p>}
+    </div>
+  );
+}
+
+// Where the money goes: perp margin + fee (paper USD) and the hedge premium (mUSDC into the prediction market).
+// Treats 1 mUSDC as $1 for the split only; each leg keeps its own unit.
+export function allocation(q: Quote) {
+  const p = q.perp, margin = p.notionalUsd / p.leverage, fee = p.entryFeeUsd as number, hedge = micro(q.hedge.premiumMicro);
+  const total = margin + fee + hedge;
+  return { margin, fee, hedge, total, notional: p.notionalUsd as number, leverage: p.leverage as number, size: p.quantityBase as number,
+    perpShare: (margin + fee) / total, hedgeShare: hedge / total };
+}
+const pct = (x: number) => (x > 0 && x < 0.001 ? '<0.1%' : `${fmt(x * 100, x < 0.1 ? 1 : 0)}%`);
+
+function Allocation({ quote: q }: { quote: Quote }) {
+  const a = allocation(q), outcome = q.market.outcome.toUpperCase();
+  return (
+    <div className="app-alloc" data-testid="allocation">
+      <div className="app-row app-between">
+        <span className="app-alloc-title">Where your money goes</span>
+        <strong className="hb-num" data-testid="alloc-total">{usd(a.total)}</strong>
+      </div>
+      <div className="app-alloc-bar" role="img" aria-label={`Perp ${pct(a.perpShare)}, hedge ${pct(a.hedgeShare)}`}>
+        <span className="is-perp" style={{ flexGrow: a.perpShare }} />
+        <span className="is-hedge" style={{ flexGrow: a.hedgeShare }} />
+      </div>
+      <dl className="app-alloc-rows">
+        <div><dt><i className="is-perp" />Perp <small>{usd(a.margin)} margin for {fmt(a.size)} SOL at {a.leverage}x + {usd(a.fee)} fee · paper</small></dt>
+          <dd className="hb-num" data-testid="alloc-perp">{usd(a.margin + a.fee)}<small>{pct(a.perpShare)}</small></dd></div>
+        <div><dt><i className="is-hedge" />Hedge <small>buys {outcome} in the prediction market</small></dt>
+          <dd className="hb-num" data-testid="alloc-hedge">{fmt(a.hedge)} mUSDC<small>{pct(a.hedgeShare)}</small></dd></div>
+      </dl>
     </div>
   );
 }
