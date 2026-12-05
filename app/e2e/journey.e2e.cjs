@@ -41,7 +41,7 @@ async function freshPage() {
   return { context, page, errors };
 }
 async function signIn(page) {
-  await page.getByRole('button', { name: 'Connect wallet' }).click();
+  await page.getByRole('button', { name: 'Connect wallet', exact: true }).click();
   const sheet = page.getByTestId('wallet-sheet');
   await assert.doesNotReject(sheet.getByText('Sign-in message · not a transaction').waitFor());
   await sheet.getByTestId('wallet-approve').click();
@@ -77,7 +77,9 @@ test('open, verify, then exit both legs; never "closed" while a leg has exposure
   await page.getByTestId('get-quote').click();
   await page.getByTestId('quote').waitFor();
   await shot(page, '02-quote');
-  assert.match(await page.getByTestId('quote').innerText(), /Exactly at the strike \(equality is NO\)/);
+  assert.match(await page.getByTestId('quote').innerText(), /counts as not below, so it does not pay/);
+  await page.getByTestId('details').locator('summary').click();
+  assert.match(await page.getByTestId('details').innerText(), /Exactly at the strike \(equality is NO\)/);
   await page.getByTestId('review').click();
   await waitState(page, 'awaiting-signature');
   await shot(page, '03-review');
@@ -173,7 +175,7 @@ test('wallet reject leaves nothing sent and offers a fresh quote', async () => {
   assert.match(await page.getByTestId('intent-panel').innerText(), /Nothing was sent/);
   await page.getByRole('button', { name: 'Review again' }).click();
   await page.getByTestId('intent-panel').waitFor({ state: 'detached' });
-  await page.getByTestId('quote').waitFor({ state: 'detached', timeout: 2000 }); // the old quote is cleared, not reused
+  await page.getByTestId('quote').waitFor(); // back to the ticket with a fresh price; the rejected quote is single-use on the server
   await context.close();
 });
 
@@ -213,7 +215,7 @@ test('unavailable: paused entries and a missing successor; never rerouted silent
 test('size beyond the book is refused with the largest fillable size', async () => {
   const { context, page } = await freshPage();
   await signIn(page);
-  await page.getByLabel('Size').fill('45');
+  await page.getByLabel('Amount').fill('45');
   await page.getByTestId('get-quote').click();
   await page.locator('[data-testid="unavailable"][data-reason="insufficient-perp-depth"]').waitFor();
   await page.getByRole('button', { name: /^Use .* SOL$/ }).click();

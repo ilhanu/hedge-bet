@@ -42,7 +42,9 @@ test('browser API: wallet login, quote, intent, lost HTTP response, recovery by 
   const api = await start();
   t.after(() => api.server.close());
   const w = wallet();
-  assert.equal((await api.call('POST', '/v1/quotes', { side: 'long' })).status, 401);
+  const anon = await api.call('POST', '/v1/quotes', { side: 'long', sizeLots: 100, maxPremiumMicro: 50_000_000 });
+  assert.equal(anon.body.state, 'quoted', 'browse prices before signing in');
+  assert.equal((await api.call('POST', '/v1/intents', { clientIntentId: 'browser-intent-anon01', quoteId: anon.body.quoteId })).status, 401);
   const token = await login(api, w);
   const q = await api.call('POST', '/v1/quotes', { side: 'long', sizeLots: 100, maxPremiumMicro: 50_000_000 }, { token });
   assert.equal(q.body.state, 'quoted');

@@ -326,3 +326,23 @@ Improve the user-facing workflow first through the backend API/CLI: human-readab
     - `node scripts/lab.cjs replay` returned 0 samples: the private `.lab` journal is not in this cloud checkout. `python3 scripts/devnet-wallet.py check` could not run: the signer's browser profile is not on this machine. Both are recorded as not run, not as passes.
 
     **Not shown:** any devnet transaction, a real wallet, a reviewed devnet market, live Phoenix data, atomic paired execution, or a hosted API. The fixture key signs only fixture messages. **Next:** devnet buy and early sell through the same intent API with the funded signer, after a reviewed SOL market and exact transaction approval (needs the user's machine). Market-supply decisions are pending in [market supply](market-supply.md).
+
+94. **Plain-language order flow (fixture app).** Ilhan found the ticket too dense ("you shouldn't need a PhD in finance"). The flow is now three choices:
+    - direction ("Go up / Go down")
+    - amount, with chips
+    - protection level (Light 25% / Balanced 50% / Full 100% coverage)
+
+    The price refreshes automatically before its 15 s hold ends. `POST /v1/quotes` now works before sign-in; an anonymous quote binds to the first signed-in wallet that creates an intent from it. Creating an intent still requires a session.
+
+    The quote reads as:
+    - one sentence (cost, trigger price and time, minimum payback)
+    - the equality rule in words
+    - three outcome tiles (bad move, flat, good move), each with and without protection
+    - an outcome chart: SOL price at settlement against result, protection zone, strike, "now", a red liquidation zone when in range, hover/keyboard readout, direct labels
+    - a leverage warning in words
+
+    Chart colors: hedge green solid and long blue dashed, validated for CVD and normal vision in Day; on Night only the lightness band flags (contrast passes, secondary encoding by dash and labels). Exact leg amounts, the time ladder, the per-leg scenario table and market rules moved into one "Details" disclosure. Review shows "You pay / You get at least / fee" with a safety-check count; the full transaction and checks sit under "Transaction details". The top banner became a one-line "Practice mode" note that explains what is simulated.
+
+    The tiles and chart illustrate combined outcomes treating 1 mUSDC as $1 and say so. Receipts and positions still report the paper perp and the hedge separately.
+
+    **Verification:** 203 node tests passed. App type-check and build clean. Screenshots checked in Night, Day and a 390 px phone width, with no page errors. The browser journeys were updated for the new layout. In the first full run, 8/9 passed: the paused/successor journey failed once. The cause was not captured, and it passed on every rerun: 4 alone, then 3 consecutive full runs at 9/9. It is recorded as an open flake. The fixture's prices are illustrative and make protection look cheaper than a real pool would.

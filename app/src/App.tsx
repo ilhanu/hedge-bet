@@ -104,11 +104,12 @@ export function App() {
         </div>
       </header>
       <main className="app-main">
-        <div className="hb-mode" role="note" aria-label="Paper perp plus fixture hedge">
-          <div className="hb-mode-half hb-mode-paper"><span className="hb-eyebrow">Perp leg · Phoenix</span><strong>Paper</strong><span className="hb-caption">Fixture order book, simulated fill. No order is placed.</span></div>
-          <div className="hb-mode-half hb-mode-fixture"><span className="hb-eyebrow">Hedge leg · pm-AMM</span><strong>Local fixture</strong><span className="hb-caption">A browser test key signs; the chain and receipts are simulated. No devnet, no funds.</span></div>
+        <div className="app-strip" role="note" data-testid="mode-strip">
+          <strong>Practice mode</strong><span>Simulated prices and a test chain. No real money.</span>
+          <details><summary>What is simulated?</summary>
+            <div className="app-strip-more">The trade (perp) is a paper fill against a fixture Phoenix order book; no order is placed. The protection (pm-AMM hedge) is signed by a test key in this browser on a simulated chain. Each part is reported separately; the two are not one atomic transaction in this mode.</div>
+          </details>
         </div>
-        <p className="app-fixture" role="note">Each leg is reported separately. Paired atomic execution is not claimed in this mode.</p>
         {expired && !owner && <Notice tone="warn" title="Session expired" action={{ label: 'Sign in again', onClick: connect }}>Your pending and finalized activity is restored after you sign in.</Notice>}
         <IntentPanel flow={flow} wallet={wallet} onRequote={() => { setTab('trade'); setRequote(x => x + 1); }}
           onViewPosition={id => { flow.dismiss(); setHighlight(id); setTab('positions'); }} />

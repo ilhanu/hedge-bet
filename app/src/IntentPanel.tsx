@@ -49,18 +49,32 @@ export function IntentPanel({ flow, wallet, onRequote, onViewPosition }: {
 
       {it.state === 'awaiting-signature' && !responseLost && (
         <div className="app-col">
-          <h3 className="hb-card-title">Review transaction</h3>
-          <Notice tone="info" title="Pinned review">
-            This exact transaction is bound to wallet {short(wallet?.address ?? '')}, the fixture cluster, market {short(it.fields.market)}, and the limits you quoted.
-            Any change needs a new quote and a new review.
-          </Notice>
-          <dl className="app-review">
-            {it.review.summary.map(r => (<div key={r.label}><dt>{r.label}</dt><dd className="hb-num">{r.value}</dd></div>))}
-          </dl>
-          <ul className="app-checks" aria-label="Review checks">
-            {it.review.checks.map(c => (<li key={c.check} className={c.ok ? 'ok' : 'bad'}><Icon name={c.ok ? 'check' : 'x'} size={14} /> {c.check.replace(/-/g, ' ')}</li>))}
+          <h3 className="hb-card-title">Check and approve</h3>
+          <ul className="app-plain">
+            {isOpen ? (<>
+              <li><Icon name="arrow-up" size={14} />You pay <strong>{fmt(micro(it.fields.amountInMicro))} mUSDC</strong> for protection</li>
+              <li><Icon name="shield" size={14} />You get at least <strong>{fmt(micro(it.fields.minOutputMicro), 4)} {outcome}</strong> tokens, each worth 1 mUSDC if it pays at {new Date(it.quote.market.endTs * 1000).toISOString().slice(11, 16)} UTC</li>
+              {it.quote.perp && <li><Icon name="info" size={14} />Your {fmt(it.quote.perp.quantityBase)} SOL {it.quote.perp.side} opens as a paper trade after this confirms</li>}
+            </>) : (<>
+              <li><Icon name="arrow-down" size={14} />You hand back <strong>{fmt(micro(it.fields.amountInMicro), 4)} {outcome}</strong> tokens</li>
+              <li><Icon name="arrow-up" size={14} />You get at least <strong>{fmt(micro(it.fields.minOutputMicro))} mUSDC</strong></li>
+              {it.kind === 'exit' && <li><Icon name="info" size={14} />Your paper perp closes after this confirms</li>}
+            </>)}
+            <li><Icon name="clock" size={14} />Network fee about 0.000005 SOL</li>
           </ul>
-          <p className="hb-caption">Simulated unsigned: {fmt(micro(it.simulation.simulatedOutputMicro), 6)} {isOpen ? outcome : 'mUSDC'} out, {it.simulation.unitsConsumed.toLocaleString()} compute units. Review hash {it.reviewHash.slice(0, 16)}…</p>
+          <p className="app-ok" data-testid="checks"><Icon name={it.review.checks.every(c => c.ok) ? 'check' : 'x'} size={14} />
+            {it.review.checks.filter(c => c.ok).length} of {it.review.checks.length} safety checks passed · simulated before you sign</p>
+          <details className="app-more">
+            <summary>Transaction details</summary>
+            <p className="hb-caption">This exact transaction is bound to wallet {short(wallet?.address ?? '')}, the fixture cluster, market {short(it.fields.market)} and the limits you saw. Any change needs a new price and a new review.</p>
+            <dl className="app-review">
+              {it.review.summary.map(r => (<div key={r.label}><dt>{r.label}</dt><dd className="hb-num">{r.value}</dd></div>))}
+            </dl>
+            <ul className="app-checks" aria-label="Review checks">
+              {it.review.checks.map(c => (<li key={c.check} className={c.ok ? 'ok' : 'bad'}><Icon name={c.ok ? 'check' : 'x'} size={14} /> {c.check.replace(/-/g, ' ')}</li>))}
+            </ul>
+            <p className="hb-caption">Simulated: {fmt(micro(it.simulation.simulatedOutputMicro), 6)} {isOpen ? outcome : 'mUSDC'} out, {it.simulation.unitsConsumed.toLocaleString()} compute units. Review hash {it.reviewHash.slice(0, 16)}…</p>
+          </details>
           <div className="app-row">
             <Button variant="primary" icon="wallet" onClick={() => setSheet(true)} disabled={flow.busy} data-testid="approve">Approve in wallet</Button>
             <Button variant="quiet" onClick={() => flow.reject()} disabled={flow.busy}>Cancel</Button>
@@ -93,6 +107,10 @@ function Result({ it, onViewPosition, onDone }: { it: Intent; onViewPosition: (i
   return (
     <div className="app-col" data-testid="result">
       <div className="app-row"><Badge tone="hedge" icon="check">Finalized and verified</Badge><span className="hb-caption">slot {it.slot} · {v.secondsToFinality}s to finality</span></div>
+      <p className="app-lede">{isOpen
+        ? <>Protection bought: you paid <strong>{fmt(micro(-rc.musdcDelta))} mUSDC</strong> and got <strong>{fmt(micro(v.actualOutputMicro), 4)} {outcome}</strong>{v.actualOutputMicro >= v.expectedOutputMicro ? ', as quoted' : `, within your minimum of ${fmt(micro(v.minOutputMicro), 4)}`}.</>
+        : <>You received <strong>{fmt(micro(v.actualOutputMicro))} mUSDC</strong>{it.kind === 'exit' ? ' for your protection tokens' : ' from your claim'}.</>}</p>
+      <details className="app-more"><summary>Receipt details</summary>
       <LegBreakdown legs={[{ kind: 'hedge', mode: 'fixture', title: isOpen ? `Hedge buy · ${outcome}` : it.kind === 'exit' ? 'Hedge sale' : 'Hedge claim', rows: [
         { label: isOpen ? 'Paid' : 'Tokens returned', value: isOpen ? micro(-rc.musdcDelta) : micro(-rc.outcomeDelta), unit: isOpen ? 'mUSDC' : outcome, kind: 'observed', decimals: isOpen ? 2 : 4 },
         { label: 'Received', value: micro(v.actualOutputMicro), unit: isOpen ? outcome : 'mUSDC', kind: 'observed', decimals: isOpen ? 4 : 2 },
@@ -101,7 +119,8 @@ function Result({ it, onViewPosition, onDone }: { it: Intent; onViewPosition: (i
         { label: 'Network fee', value: rc.feeLamports / 1e9, unit: 'SOL', kind: 'observed', decimals: 6 },
         ...(rc.rentLamports ? [{ label: 'Token account rent', value: rc.rentLamports / 1e9, unit: 'SOL', kind: 'observed' as const, decimals: 6 }] : []),
       ] }]} />
-      <p className="hb-caption">Fixture receipt: simulated chain, not devnet. The perp leg is a paper fill reported on the position, separately from these balances.</p>
+      </details>
+      <p className="hb-caption">Simulated chain (fixture), not devnet. The perp is a paper trade, shown on the position.</p>
       <div className="app-row">
         {it.positionId && <Button variant="secondary" onClick={() => onViewPosition(it.positionId!)} data-testid="view-position">View position</Button>}
         <Button variant="quiet" onClick={onDone} data-testid="done">Done</Button>

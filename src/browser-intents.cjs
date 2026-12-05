@@ -255,7 +255,7 @@ const lossAtStrikeMicro = (perp, strike) => Math.round(Math.abs(perp.entryPriceU
       return view(refresh(it));
     }
     const q = quotes.get(quoteId), ms = nowMs();
-    if (!q || q.owner !== owner) fail(404, 'quote-not-found', 'Quote not found. Request a new quote.');
+    if (!q || (q.owner !== null && q.owner !== owner)) fail(404, 'quote-not-found', 'Quote not found. Request a new quote.');
     if (ms >= q.expiresAtMs) fail(410, 'quote-expired', 'This quote has expired. Request a new quote.');
     if (q.used) fail(409, 'quote-used', 'This quote is already attached to an intent');
     if (q.kind === 'open' && ops.entriesPaused) fail(409, 'entries-paused', 'New hedged entries are paused');

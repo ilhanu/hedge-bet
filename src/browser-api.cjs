@@ -31,7 +31,8 @@ function createBrowserApi({ coordinator: co, auth, origin, venue, fixture = fals
     }],
     ['POST', /^\/v1\/auth\/logout$/, false, (m, b, req) => { auth.logout(req); return { state: 'logged-out' }; }],
     ['GET', /^\/v1\/session$/, true, (m, b, req, owner) => ({ state: 'authenticated', wallet: owner })],
-    ['POST', /^\/v1\/quotes$/, true, (m, b, req, owner) => co.quote(owner, b)],
+    // Quotes are browsable before sign-in; an anonymous quote is bound to the wallet that first uses it.
+    ['POST', /^\/v1\/quotes$/, 'optional', (m, b, req, owner) => co.quote(owner, b)],
     ['POST', /^\/v1\/intents$/, true, (m, b, req, owner) => co.createIntent(owner, b)],
     ['GET', /^\/v1\/intents$/, true, (m, b, req, owner) => ({ intents: co.list(owner) })],
     ['GET', /^\/v1\/intents\/pending$/, true, (m, b, req, owner) => ({ intents: co.pending(owner) })],
@@ -113,8 +114,8 @@ function createBrowserApi({ coordinator: co, auth, origin, venue, fixture = fals
     }
     let owner = null;
     if (needsAuth) {
-      owner = auth.authenticate(req)?.owner;
-      if (!owner) return send(res, 401, { state: 'authentication-required' });
+      owner = auth.authenticate(req)?.owner ?? null;
+      if (!owner && needsAuth !== 'optional') return send(res, 401, { state: 'authentication-required' });
     }
     try {
       const out = await fn(re.exec(pathname), body, req, owner, res);
