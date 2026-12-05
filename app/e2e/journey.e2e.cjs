@@ -77,11 +77,13 @@ test('open, verify, then exit both legs; never "closed" while a leg has exposure
   await page.getByTestId('get-quote').click();
   await page.getByTestId('quote').waitFor();
   await shot(page, '02-quote');
-  assert.match(await page.getByTestId('quote').innerText(), /counts as not below, so it does not pay/);
+  assert.match(await page.getByTestId('quote').innerText(), /Hedge costs .* mUSDC\. It pays at least .* mUSDC if SOL ends below \$/);
+  assert.equal(await page.getByTestId('hedge-slider').inputValue(), '50'); // default
   await page.getByTestId('details').locator('summary').click();
   assert.match(await page.getByTestId('details').innerText(), /Exactly at the strike \(equality is NO\)/);
   await page.getByTestId('review').click();
   await waitState(page, 'awaiting-signature');
+  assert.match(await page.getByTestId('equality-rule').innerText(), /Exactly \$[\d,.]+ does not pay/);
   await shot(page, '03-review');
   await page.getByTestId('approve').click();
   await page.getByTestId('wallet-sheet').waitFor();
@@ -209,6 +211,38 @@ test('unavailable: paused entries and a missing successor; never rerouted silent
   await page.getByRole('button', { name: 'Check again' }).click();
   await page.getByTestId('quote').waitFor();
   assert.match(await page.getByTestId('quote').innerText(), new RegExp(new Date(next + 900_000).toISOString().slice(11, 16)));
+  await context.close();
+});
+
+test('hedge slider: more hedge costs more and pays more; keyboard works', async () => {
+  const { context, page, errors } = await freshPage();
+  const read = async () => {
+    const t = await page.getByTestId('quote').innerText();
+    const [, cost, pays] = t.match(/Hedge costs ([\d,.]+) mUSDC\. It pays at least ([\d,.]+) mUSDC/);
+    return [Number(cost.replace(/,/g, '')), Number(pays.replace(/,/g, ''))];
+  };
+  const settle = async v => {
+    await page.waitForFunction(v => document.querySelector('[data-testid="quote"]')?.getAttribute('aria-busy') === 'false' &&
+      document.querySelector('[data-testid="hedge-slider"]')?.value === v, v);
+    await page.waitForTimeout(500); // debounce + response
+    await page.locator('[data-testid="quote"][aria-busy="false"]').waitFor();
+  };
+  await page.getByTestId('quote').waitFor();
+  await settle('50');
+  const half = await read();
+  const slider = page.getByTestId('hedge-slider');
+  await slider.fill('100');
+  await settle('100');
+  const full = await read();
+  assert.ok(full[0] > half[0] && full[1] > half[1], `full ${full} vs half ${half}`);
+  await slider.focus();
+  for (let i = 0; i < 16; i++) await page.keyboard.press('ArrowLeft');
+  await settle('20');
+  const light = await read();
+  assert.ok(light[0] < half[0] && light[1] < half[1], `light ${light} vs half ${half}`);
+  assert.match(await slider.getAttribute('aria-valuetext'), /^20% hedge/);
+  await shot(page, '02b-light-hedge');
+  assert.deepEqual(errors, []);
   await context.close();
 });
 

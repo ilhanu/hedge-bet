@@ -4,68 +4,72 @@ import { ApiError, NetworkError, call, type Markets, type Quote, type Unavailabl
 import { countdown, fmt, hhmm, marketTitle, micro, usd, utc } from './format';
 import { PayoffChart, outcomeModel, signedUsd } from './PayoffChart';
 
-const { Button, Notice, MarketCard, TimeLadder, LegBreakdown, ScenarioGrid, Icon } = DS;
+const { Button, Notice, MarketCard, TimeLadder, LegBreakdown, ScenarioGrid, Icon, Badge } = DS;
 
-const PROTECTION = [
-  { id: 'light', label: 'Light', bps: 2500, hint: 'Pays back about a quarter of a bad move' },
-  { id: 'balanced', label: 'Balanced', bps: 5000, hint: 'Pays back about half of a bad move' },
-  { id: 'full', label: 'Full', bps: 10000, hint: 'Pays back about all of a bad move' },
-] as const;
+// Defaults (see docs/workbatches.md checkpoint 95):
+//  - hedge 50%: halves the loss on a bad move for about half the cost of a full hedge;
+//  - 1 SOL; 3x paper leverage keeps liquidation ~33% away, out of reach of one quarter-hour round;
+//  - 1% slippage; the hedge price limit is automatic at 5% of the trade value unless set.
+export const DEFAULTS = { side: 'long' as const, size: '1', hedgePct: 50, leverage: 3, slippageBps: '100' };
+const HEDGE_MIN = 10, HEDGE_MAX = 100, AUTO_LIMIT_SHARE = 0.05;
 const SIZES = ['0.5', '1', '5', '10'];
+const hedgeWord = (pct: number) => (pct < 35 ? 'a light hedge' : pct < 65 ? 'about half' : pct < 90 ? 'most' : 'all');
 const PLAIN: Record<string, { title: string; next?: string }> = {
   'entries-paused': { title: 'New trades are paused for now', next: 'Your open positions can still be closed or claimed.' },
   'successor-not-ready': { title: 'The next round is not open yet', next: 'The current round is about to close. Try again in a minute.' },
   'no-eligible-market': { title: 'No round is open right now', next: 'Try again in a minute.' },
   'insufficient-perp-depth': { title: 'That amount is too large right now' },
-  'coverage-unreachable': { title: 'That much protection is not available right now', next: 'Choose less protection, a smaller amount, or a higher price limit under More options.' },
-  'strike-not-adverse': { title: 'No protection level fits your entry right now', next: 'Try again in a minute.' },
+  'coverage-unreachable': { title: 'That big a hedge is not available right now', next: 'Slide the hedge lower or trade a smaller amount.' },
+  'strike-not-adverse': { title: 'No hedge fits your entry right now', next: 'Try again in a minute.' },
 };
 
 export function Trade({ markets, serverNow, signedIn, onConnect, onQuoteReview, busy, blocked, requoteSignal, onUnauthorized }: {
   markets: Markets | null; serverNow: number; signedIn: boolean; onConnect: () => void; onQuoteReview: (q: Quote) => void;
   busy: boolean; blocked: string | null; requoteSignal: number; onUnauthorized: () => void;
 }) {
-  const [side, setSide] = useState<'long' | 'short'>('long');
-  const [size, setSize] = useState('1');
-  const [protection, setProtection] = useState<(typeof PROTECTION)[number]['id']>('balanced');
-  const [premium, setPremium] = useState('25');
-  const [leverage, setLeverage] = useState(5);
-  const [slippage, setSlippage] = useState('100');
+  const [side, setSide] = useState<'long' | 'short'>(DEFAULTS.side);
+  const [size, setSize] = useState(DEFAULTS.size);
+  const [hedgePct, setHedgePct] = useState(DEFAULTS.hedgePct);
+  const [limit, setLimit] = useState(''); // empty = automatic
+  const [leverage, setLeverage] = useState(DEFAULTS.leverage);
+  const [slippage, setSlippage] = useState(DEFAULTS.slippageBps);
   const [result, setResult] = useState<Quote | Unavailable | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const seq = useRef(0);
+  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const lots = Math.round(Number(size) * 100);
   const sizeError = !/^\d+(\.\d{1,2})?$/.test(size) || lots < 1 || lots > 5000 ? 'From 0.01 to 50 SOL' : undefined;
-  const premiumMicro = Math.round(Number(premium) * 1e6);
-  const premiumError = !(Number(premium) > 0) || premiumMicro > 250e6 ? 'Up to 250 mUSDC' : undefined;
+  const mark = markets?.markUsd ?? 0;
+  const autoLimit = Math.min(250, Math.max(1, Math.ceil(Number(size) * mark * AUTO_LIMIT_SHARE)));
+  const limitValue = limit.trim() === '' ? autoLimit : Number(limit);
+  const premiumMicro = Math.round(limitValue * 1e6);
+  const limitError = !(limitValue > 0) || premiumMicro > 250e6 ? 'Up to 250 mUSDC' : undefined;
   const slippageBps = Number(slippage);
   const slippageError = !(Number.isInteger(slippageBps) && slippageBps >= 10 && slippageBps <= 300) ? '10 to 300' : undefined;
-  const coverageBps = PROTECTION.find(p => p.id === protection)!.bps;
-  const invalid = !!(sizeError || premiumError || slippageError);
+  const invalid = !!(sizeError || limitError || slippageError) || !mark;
 
   async function getQuote() {
+    clearTimeout(pending.current); // a manual refresh supersedes a scheduled automatic one
     if (invalid) return;
     const n = ++seq.current;
     setLoading(true); setError(null);
     try {
-      const r = await call<Quote | Unavailable>('POST', '/v1/quotes', { side, sizeLots: lots, maxPremiumMicro: premiumMicro, coverageBps, slippageBps, leverage });
+      const r = await call<Quote | Unavailable>('POST', '/v1/quotes', { side, sizeLots: lots, maxPremiumMicro: premiumMicro, coverageBps: hedgePct * 100, slippageBps, leverage });
       if (n === seq.current) setResult(r);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) onUnauthorized();
       if (n === seq.current) setError(e instanceof NetworkError ? 'Cannot reach the local server.' : (e as Error).message);
     } finally { if (n === seq.current) setLoading(false); }
   }
-  // Price follows the ticket: requote shortly after any change.
+  // The price follows the ticket. The automatic limit tracks the mark, so it is not a dependency.
   useEffect(() => {
-    setResult(null);
-    if (invalid) return;
-    const t = setTimeout(getQuote, 300);
-    return () => clearTimeout(t);
+    if (invalid) { setResult(null); return; }
+    pending.current = setTimeout(getQuote, 300);
+    return () => clearTimeout(pending.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [side, size, protection, premium, leverage, slippage, requoteSignal, invalid]);
-  // Keep a fresh price while the user is deciding; pause while an intent is in progress.
+  }, [side, size, hedgePct, limit, leverage, slippage, requoteSignal, invalid]);
   const quote = result?.state === 'quoted' ? result : null;
   const left = quote ? quote.expiresAtMs - serverNow : 0;
   useEffect(() => {
@@ -75,63 +79,60 @@ export function Trade({ markets, serverNow, signedIn, onConnect, onQuoteReview, 
   }, [quote, left < 2500, blocked, busy]);
 
   const row = quote ? markets?.markets.find(m => m.market === quote.market.market) : undefined;
-  const nextEnd = markets?.markets.filter(m => m.enterable).sort((a, b) => a.endTs - b.endTs)[0]?.endTs;
-  const sizeUsd = markets ? Number(size) * markets.markUsd : 0;
+  const endTs = quote?.market.endTs ?? markets?.markets.filter(m => m.enterable).sort((a, b) => a.endTs - b.endTs)[0]?.endTs;
+  // Show the last good quote while a new one loads, so the slider does not make the page jump.
+  const shown = quote ?? (loading && result?.state === 'quoted' ? result : null);
 
   return (
     <div className="app-ticket-wrap">
       <section className="hb-card app-col app-ticket" aria-label="Trade">
-        <div className="app-col app-gap-1">
-          <h2 className="app-h2">Trade SOL with protection</h2>
-          <p className="hb-caption">Pick a direction, choose how much protection, approve once.{nextEnd ? ` This round settles at ${hhmm(nextEnd * 1000)} UTC (in ${countdown(nextEnd * 1000 - serverNow)}).` : ''}</p>
+        <div className="app-row app-between">
+          <h2 className="app-h2">Trade SOL, hedged</h2>
+          {endTs && <Badge tone="neutral" icon="clock">Settles {hhmm(endTs * 1000)} UTC · {countdown(endTs * 1000 - serverNow)}</Badge>}
         </div>
 
-        <fieldset className="app-step">
-          <legend>1 · I think SOL will…</legend>
-          <div className="app-choice" role="radiogroup" aria-label="Direction">
-            {(['long', 'short'] as const).map(s => (
-              <button key={s} type="button" role="radio" aria-checked={side === s} className={`is-${s}`} onClick={() => setSide(s)} data-testid={`side-${s}`}>
-                <Icon name={s === 'long' ? 'arrow-up' : 'arrow-down'} /><span><strong>{s === 'long' ? 'Go up' : 'Go down'}</strong><small>{s === 'long' ? 'Long' : 'Short'}</small></span>
-              </button>
+        <div className="app-choice" role="radiogroup" aria-label="I think SOL will">
+          {(['long', 'short'] as const).map(s => (
+            <button key={s} type="button" role="radio" aria-checked={side === s} className={`is-${s}`} onClick={() => setSide(s)} data-testid={`side-${s}`}>
+              <Icon name={s === 'long' ? 'arrow-up' : 'arrow-down'} /><span><strong>SOL goes {s === 'long' ? 'up' : 'down'}</strong><small>{s === 'long' ? 'Long' : 'Short'}</small></span>
+            </button>
+          ))}
+        </div>
+
+        <div className="app-amount">
+          <label className="app-amount-box">
+            <input aria-label="Amount" inputMode="decimal" value={size} onChange={e => setSize(e.target.value)} aria-invalid={sizeError ? 'true' : undefined} />
+            <span>SOL</span>
+          </label>
+          <div className="app-chips">{SIZES.map(s => <button key={s} type="button" aria-pressed={size === s} onClick={() => setSize(s)}>{s}</button>)}</div>
+        </div>
+        {sizeError && <span className="hb-caption app-err">{sizeError}</span>}
+
+        <div className="app-slider">
+          <div className="app-row app-between">
+            <label htmlFor="hedge-slider"><strong>Hedge</strong> <span className="hb-caption">covers {hedgeWord(hedgePct)} of a bad move</span></label>
+            <strong className="hb-num app-slider-value">{hedgePct}%</strong>
+          </div>
+          <input id="hedge-slider" type="range" min={HEDGE_MIN} max={HEDGE_MAX} step={5} value={hedgePct} data-testid="hedge-slider"
+            style={{ ['--fill' as string]: `${(hedgePct - HEDGE_MIN) / (HEDGE_MAX - HEDGE_MIN) * 100}%` }}
+            onChange={e => setHedgePct(Number(e.target.value))} aria-valuetext={`${hedgePct}% hedge, ${hedgeWord(hedgePct)} of a bad move`} />
+          <div className="app-slider-ticks" aria-hidden="true">
+            {([[HEDGE_MIN, 'Light'], [50, 'Half'], [HEDGE_MAX, 'Full']] as const).map(([v, t]) => (
+              <button key={t} type="button" tabIndex={-1} style={{ left: `${(v - HEDGE_MIN) / (HEDGE_MAX - HEDGE_MIN) * 100}%` }} onClick={() => setHedgePct(v)}>{t}</button>
             ))}
           </div>
-        </fieldset>
-
-        <fieldset className="app-step">
-          <legend>2 · How much SOL?</legend>
-          <div className="app-amount">
-            <label className="app-amount-box">
-              <span className="sr-only">Amount</span>
-              <input aria-label="Amount" inputMode="decimal" value={size} onChange={e => setSize(e.target.value)} aria-invalid={sizeError ? 'true' : undefined} />
-              <span>SOL</span>
-            </label>
-            <div className="app-chips">{SIZES.map(s => <button key={s} type="button" aria-pressed={size === s} onClick={() => setSize(s)}>{s}</button>)}</div>
-          </div>
-          <span className={`hb-caption ${sizeError ? 'app-err' : ''}`}>{sizeError ?? (sizeUsd ? `About ${usd(sizeUsd)} of SOL` : '')}</span>
-        </fieldset>
-
-        <fieldset className="app-step">
-          <legend>3 · How much protection?</legend>
-          <div className="app-choice app-choice-3" role="radiogroup" aria-label="Protection">
-            {PROTECTION.map(p => (
-              <button key={p.id} type="button" role="radio" aria-checked={protection === p.id} onClick={() => setProtection(p.id)} data-testid={`protect-${p.id}`}>
-                <Icon name="shield" /><strong>{p.label}</strong>
-              </button>
-            ))}
-          </div>
-          <span className="hb-caption">{PROTECTION.find(p => p.id === protection)!.hint} if SOL moves against you by the next settlement.</span>
-        </fieldset>
+        </div>
 
         <details className="app-more">
           <summary>More options</summary>
           <div className="app-grid2">
-            <label className="app-select">Price limit for protection<span className="app-inline"><input value={premium} onChange={e => setPremium(e.target.value)} aria-invalid={premiumError ? 'true' : undefined} /> mUSDC</span></label>
+            <label className="app-select">Hedge price limit<span className="app-inline"><input value={limit} placeholder={`auto ${autoLimit}`} onChange={e => setLimit(e.target.value)} aria-invalid={limitError ? 'true' : undefined} /> mUSDC</span></label>
             <label className="app-select">Slippage<span className="app-inline"><input value={slippage} onChange={e => setSlippage(e.target.value)} aria-invalid={slippageError ? 'true' : undefined} /> bps</span></label>
             <label className="app-select">Leverage (paper)
               <select value={leverage} onChange={e => setLeverage(Number(e.target.value))}>{[1, 2, 3, 5, 10, 20].map(l => <option key={l} value={l}>{l}x</option>)}</select>
             </label>
           </div>
-          {(premiumError || slippageError) && <p className="hb-caption app-err">{premiumError ?? slippageError}</p>}
+          {(limitError || slippageError) && <p className="hb-caption app-err">{limitError ?? slippageError}</p>}
         </details>
 
         {error && <Notice tone="danger" title="No price">{error}</Notice>}
@@ -140,26 +141,25 @@ export function Trade({ markets, serverNow, signedIn, onConnect, onQuoteReview, 
             <Notice tone="warn" title={PLAIN[result.reason]?.title ?? 'Unavailable right now'}
               action={result.maxLots ? { label: `Use ${fmt(result.maxLots / 100)} SOL`, onClick: () => setSize(String(result.maxLots! / 100)) }
                 : ['successor-not-ready', 'no-eligible-market', 'strike-not-adverse'].includes(result.reason) ? { label: 'Check again', icon: 'refresh', onClick: () => getQuote() } : undefined}>
-              {result.maxLots ? `The most you can trade with this protection right now is ${fmt(result.maxLots / 100)} SOL.` : PLAIN[result.reason]?.next ?? result.message}
+              {result.maxLots ? `The most you can trade with this hedge right now is ${fmt(result.maxLots / 100)} SOL.` : PLAIN[result.reason]?.next ?? result.message}
             </Notice>
           </div>
         )}
 
-        {quote && <Summary quote={quote} serverNow={serverNow} />}
-        {!quote && !result && !invalid && <p className="hb-caption app-muted">{loading ? 'Getting a price…' : ''}</p>}
+        {shown && <Summary quote={shown} stale={!quote} />}
 
         <div className="app-col app-gap-1">
           {signedIn ? (
             <Button variant="primary" block icon="shield" data-testid="review" onClick={() => quote && onQuoteReview(quote)} disabled={busy || !quote}
               disabledReason={!quote ? undefined : left <= 0 ? 'Price expired. Refreshing…' : blocked ?? undefined}>
-              {quote ? `Open protected ${side === 'long' ? 'long' : 'short'} · ${fmt(quote.perp.quantityBase)} SOL` : 'Open protected trade'}
+              {`Open hedged ${side} · ${fmt(Number(size) || 0)} SOL`}
             </Button>
           ) : (
             <Button variant="primary" block icon="wallet" onClick={onConnect} data-testid="connect-to-trade">Connect wallet to trade</Button>
           )}
           <div className="app-row app-between">
-            <span className="hb-caption">{quote ? (left > 0 ? `Price held for ${countdown(left)} · updates automatically` : 'Updating price…') : ''}</span>
-            <Button size="sm" variant="quiet" icon="refresh" onClick={() => getQuote()} disabled={loading || invalid} data-testid="get-quote">Refresh price</Button>
+            <span className="hb-caption">{quote ? (left > 0 ? `Price updates automatically · held ${countdown(left)}` : 'Updating price…') : loading ? 'Getting a price…' : ''}</span>
+            <Button size="sm" variant="quiet" icon="refresh" onClick={() => getQuote()} disabled={loading || invalid} data-testid="get-quote">Refresh</Button>
           </div>
         </div>
       </section>
@@ -169,30 +169,24 @@ export function Trade({ markets, serverNow, signedIn, onConnect, onQuoteReview, 
   );
 }
 
-function Summary({ quote: q, serverNow }: { quote: Quote; serverNow: number }) {
+function Summary({ quote: q, stale }: { quote: Quote; stale: boolean }) {
   const m = outcomeModel(q), side = q.perp.side as 'long' | 'short', at = hhmm(q.market.endTs * 1000);
   const bad = m.strike - m.dir * m.entry * 0.01, good = m.entry * (1 + m.dir * 0.01);
-  const word = side === 'long' ? 'falls' : 'rises', strikeWord = side === 'long' ? 'below' : 'at or above';
   const liqFirst = q.warnings?.some(w => w.code === 'liquidation-before-hedge-pays');
-  void serverNow;
   return (
-    <div className="app-col" data-testid="quote">
+    <div className={`app-col ${stale ? 'app-stale' : ''}`} data-testid="quote" aria-busy={stale}>
       <p className="app-lede">
-        Protection costs <strong>{fmt(m.premium)} mUSDC</strong>. If SOL is {strikeWord} <strong>{usd(m.strike)}</strong> at <strong>{at} UTC</strong>, you get back at least <strong>{fmt(m.payout)} mUSDC</strong>.
+        Hedge costs <strong>{fmt(m.premium)} mUSDC</strong>. It pays at least <strong>{fmt(m.payout)} mUSDC</strong> if SOL ends {side === 'long' ? 'below' : 'at or above'} <strong>{usd(m.strike)}</strong> at {at} UTC.
       </p>
-      <p className="hb-caption">{side === 'long' ? `Exactly ${usd(m.strike)} counts as not below, so it does not pay.` : `Exactly ${usd(m.strike)} counts as at or above, so it pays.`}</p>
       <div className="app-cases">
-        <Case tone="bad" icon={side === 'long' ? 'arrow-down' : 'arrow-up'} title={`If SOL ${word} to ${usd(bad)}`}
-          main={signedUsd(m.with(bad))} sub={`instead of ${signedUsd(m.without(bad))} without protection`} />
-        <Case tone="flat" icon="clock" title={`If SOL stays near ${usd(m.entry)}`}
-          main={signedUsd(m.with(m.entry))} sub={`trading fees ${usd(-m.without(m.entry))} + protection ${usd(m.premium)}`} />
-        <Case tone="good" icon={side === 'long' ? 'arrow-up' : 'arrow-down'} title={`If SOL ${side === 'long' ? 'rises' : 'falls'} to ${usd(good)}`}
-          main={signedUsd(m.with(good))} sub={`your gain after fees and ${usd(m.premium)} protection`} />
+        <Case tone="bad" icon={side === 'long' ? 'arrow-down' : 'arrow-up'} title={`SOL to ${usd(bad)}`} main={signedUsd(m.with(bad))} sub={`vs ${signedUsd(m.without(bad))} unhedged`} />
+        <Case tone="flat" icon="clock" title={`SOL stays ${usd(m.entry)}`} main={signedUsd(m.with(m.entry))} sub="fees + hedge cost" />
+        <Case tone="good" icon={side === 'long' ? 'arrow-up' : 'arrow-down'} title={`SOL to ${usd(good)}`} main={signedUsd(m.with(good))} sub={`vs ${signedUsd(m.without(good))} unhedged`} />
       </div>
       <PayoffChart quote={q} />
       {liqFirst
-        ? <Notice tone="danger" title="Your position could close before protection pays">At {q.perp.leverage}x leverage it would be liquidated around {usd(m.liq)}. Choose lower leverage under More options.</Notice>
-        : <p className="hb-caption"><Icon name="info" size={14} /> Protection pays at {at} UTC only. The perp is a simulated paper trade; the protection is a separate token. Amounts treat 1 mUSDC as $1 for illustration.</p>}
+        ? <Notice tone="danger" title="You could be liquidated before the hedge pays">At {q.perp.leverage}x that happens around {usd(m.liq)}. Lower the leverage under More options.</Notice>
+        : <p className="hb-caption app-foot"><Icon name="info" size={14} /> The hedge pays at {at} UTC only, so it can't stop a liquidation before then (around {usd(m.liq)}). The perp is a simulated paper trade.</p>}
     </div>
   );
 }
@@ -226,7 +220,7 @@ function Details({ quote: q, serverNow, row, side }: { quote: Quote; serverNow: 
             { label: `Liquidation at ${p.leverage}x (estimate)`, value: p.liquidationEstimateUsd, unit: 'USD', kind: 'paper' },
             { label: `Loss if SOL settles at ${usd(p.stressPriceUsd)}`, value: p.lossAtStressUsd, unit: 'USD', kind: 'paper', note: '1% past the strike' },
           ] },
-          { kind: 'hedge', mode: 'fixture', title: `Protection · buy ${outcome}`, rows: [
+          { kind: 'hedge', mode: 'fixture', title: `Hedge · buy ${outcome}`, rows: [
             { label: 'Price', value: micro(h.premiumMicro), unit: 'mUSDC', kind: 'maximum', note: `limit ${fmt(micro(h.maxPremiumMicro))}` },
             { label: `${outcome} tokens`, value: micro(h.expectedOutputMicro), unit: outcome, kind: 'projected', decimals: 4 },
             { label: `Minimum ${outcome}`, value: micro(h.minOutputMicro), unit: outcome, kind: 'minimum', decimals: 4, note: `${h.slippageBps} bps slippage` },
@@ -237,7 +231,7 @@ function Details({ quote: q, serverNow, row, side }: { quote: Quote; serverNow: 
           { label: 'mUSDC needed', value: micro(h.premiumMicro), unit: 'mUSDC', kind: 'maximum' },
           { label: 'SOL for fees (+ first-time account rent)', value: 0.000005, unit: 'SOL', kind: 'projected', decimals: 6 },
         ]} />
-        <ScenarioGrid perpHead="Perp · paper USD" hedgeHead="Protection · fixture mUSDC"
+        <ScenarioGrid perpHead="Perp · paper USD" hedgeHead="Hedge · fixture mUSDC"
           footnote="Per leg, not added together: paper USD is simulated, mUSDC is fixture collateral."
           scenarios={q.scenarios!.map(s => ({ title: `${s.label}: ${usd(s.settlementPriceUsd)}`, note: s.perpLiquidated ? 'Perp liquidated before settlement (estimate)' : s.hedgePays ? `${outcome} pays` : `${outcome} pays nothing`,
             perp: s.paperPerpPnlUsd, hedge: s.hedgeNetAtMinimumMusdc, tone: s.perpLiquidated ? 'danger' as const : undefined }))} />

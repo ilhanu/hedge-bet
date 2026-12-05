@@ -107,7 +107,7 @@ export function App() {
         <div className="app-strip" role="note" data-testid="mode-strip">
           <strong>Practice mode</strong><span>Simulated prices and a test chain. No real money.</span>
           <details><summary>What is simulated?</summary>
-            <div className="app-strip-more">The trade (perp) is a paper fill against a fixture Phoenix order book; no order is placed. The protection (pm-AMM hedge) is signed by a test key in this browser on a simulated chain. Each part is reported separately; the two are not one atomic transaction in this mode.</div>
+            <div className="app-strip-more">The trade (perp) is a paper fill against a fixture Phoenix order book; no order is placed. The hedge (a pm-AMM outcome token) is signed by a test key in this browser on a simulated chain. Each part is reported separately; the two are not one atomic transaction in this mode.</div>
           </details>
         </div>
         {expired && !owner && <Notice tone="warn" title="Session expired" action={{ label: 'Sign in again', onClick: connect }}>Your pending and finalized activity is restored after you sign in.</Notice>}

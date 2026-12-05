@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { DS } from './ds';
 import type { IntentFlow } from './intents';
 import type { Intent } from './api';
-import { fmt, micro, short, utc } from './format';
+import { fmt, micro, short, usd, utc } from './format';
 import { WalletSheet } from './WalletSheet';
 
 const { Button, Badge, Notice, IntentTracker, LegBreakdown, Icon } = DS;
@@ -52,8 +52,11 @@ export function IntentPanel({ flow, wallet, onRequote, onViewPosition }: {
           <h3 className="hb-card-title">Check and approve</h3>
           <ul className="app-plain">
             {isOpen ? (<>
-              <li><Icon name="arrow-up" size={14} />You pay <strong>{fmt(micro(it.fields.amountInMicro))} mUSDC</strong> for protection</li>
+              <li><Icon name="arrow-up" size={14} />You pay <strong>{fmt(micro(it.fields.amountInMicro))} mUSDC</strong> for the hedge</li>
               <li><Icon name="shield" size={14} />You get at least <strong>{fmt(micro(it.fields.minOutputMicro), 4)} {outcome}</strong> tokens, each worth 1 mUSDC if it pays at {new Date(it.quote.market.endTs * 1000).toISOString().slice(11, 16)} UTC</li>
+              {it.quote.market.terms && <li data-testid="equality-rule"><Icon name="info" size={14} />{it.quote.market.outcome === 'yes'
+                ? <>It pays if SOL ends below {usd(it.quote.market.terms.strikeUsd)}. Exactly {usd(it.quote.market.terms.strikeUsd)} does not pay.</>
+                : <>It pays if SOL ends at or above {usd(it.quote.market.terms.strikeUsd)}. Exactly {usd(it.quote.market.terms.strikeUsd)} pays.</>}</li>}
               {it.quote.perp && <li><Icon name="info" size={14} />Your {fmt(it.quote.perp.quantityBase)} SOL {it.quote.perp.side} opens as a paper trade after this confirms</li>}
             </>) : (<>
               <li><Icon name="arrow-down" size={14} />You hand back <strong>{fmt(micro(it.fields.amountInMicro), 4)} {outcome}</strong> tokens</li>
@@ -108,8 +111,8 @@ function Result({ it, onViewPosition, onDone }: { it: Intent; onViewPosition: (i
     <div className="app-col" data-testid="result">
       <div className="app-row"><Badge tone="hedge" icon="check">Finalized and verified</Badge><span className="hb-caption">slot {it.slot} · {v.secondsToFinality}s to finality</span></div>
       <p className="app-lede">{isOpen
-        ? <>Protection bought: you paid <strong>{fmt(micro(-rc.musdcDelta))} mUSDC</strong> and got <strong>{fmt(micro(v.actualOutputMicro), 4)} {outcome}</strong>{v.actualOutputMicro >= v.expectedOutputMicro ? ', as quoted' : `, within your minimum of ${fmt(micro(v.minOutputMicro), 4)}`}.</>
-        : <>You received <strong>{fmt(micro(v.actualOutputMicro))} mUSDC</strong>{it.kind === 'exit' ? ' for your protection tokens' : ' from your claim'}.</>}</p>
+        ? <>Hedge bought: you paid <strong>{fmt(micro(-rc.musdcDelta))} mUSDC</strong> and got <strong>{fmt(micro(v.actualOutputMicro), 4)} {outcome}</strong>{v.actualOutputMicro >= v.expectedOutputMicro ? ', as quoted' : `, within your minimum of ${fmt(micro(v.minOutputMicro), 4)}`}.</>
+        : <>You received <strong>{fmt(micro(v.actualOutputMicro))} mUSDC</strong>{it.kind === 'exit' ? ' for your hedge tokens' : ' from your claim'}.</>}</p>
       <details className="app-more"><summary>Receipt details</summary>
       <LegBreakdown legs={[{ kind: 'hedge', mode: 'fixture', title: isOpen ? `Hedge buy · ${outcome}` : it.kind === 'exit' ? 'Hedge sale' : 'Hedge claim', rows: [
         { label: isOpen ? 'Paid' : 'Tokens returned', value: isOpen ? micro(-rc.musdcDelta) : micro(-rc.outcomeDelta), unit: isOpen ? 'mUSDC' : outcome, kind: 'observed', decimals: isOpen ? 2 : 4 },

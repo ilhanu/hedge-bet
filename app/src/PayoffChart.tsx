@@ -57,7 +57,7 @@ export function PayoffChart({ quote }: { quote: Quote }) {
     else return;
     e.preventDefault();
   };
-  // Protection zone: the side of the strike where the hedge pays.
+  // Hedge zone: the side of the strike where the hedge pays.
   const zoneA = m.dir > 0 ? x0 : m.strike, zoneB = m.dir > 0 ? m.strike : x1;
   const liqIn = m.liq > x0 && m.liq < x1;
   const labelX = x1; // direct labels at the right edge
@@ -71,14 +71,14 @@ export function PayoffChart({ quote }: { quote: Quote }) {
       <figcaption id={`${id}-cap`} className="app-chart-cap">
         <span>Your result at {new Date(quote.market.endTs * 1000).toISOString().slice(11, 16)} UTC, by SOL price</span>
         <span className="app-legend" aria-hidden="true">
-          <span><i className="k-with" />With protection</span><span><i className="k-without" />Without</span>
+          <span><i className="k-with" />With hedge</span><span><i className="k-without" />Without</span>
         </span>
       </figcaption>
       <div className="app-chart-box" ref={box}>
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" tabIndex={0} aria-label={`Chart. With protection, a fall to ${usd(m.strike - m.dir * m.entry * 0.01)} gives ${usd(m.with(m.strike - m.dir * m.entry * 0.01))} instead of ${usd(m.without(m.strike - m.dir * m.entry * 0.01))}. Use the arrow keys to read values.`}
+        <svg viewBox={`0 0 ${W} ${H}`} role="img" tabIndex={0} aria-label={`Chart. With the hedge, a fall to ${usd(m.strike - m.dir * m.entry * 0.01)} gives ${usd(m.with(m.strike - m.dir * m.entry * 0.01))} instead of ${usd(m.without(m.strike - m.dir * m.entry * 0.01))}. Use the arrow keys to read values.`}
           onPointerMove={onMove} onPointerLeave={() => setHover(null)} onKeyDown={onKey} onBlur={() => setHover(null)}>
           <rect className="z-pay" x={sx(zoneA)} y={PAD.t} width={sx(zoneB) - sx(zoneA)} height={H - PAD.t - PAD.b} />
-          <text className="z-pay-label" x={(sx(zoneA) + sx(zoneB)) / 2} y={H - PAD.b - 8} textAnchor="middle">Protection pays</text>
+          <text className="z-pay-label" x={(sx(zoneA) + sx(zoneB)) / 2} y={H - PAD.b - 8} textAnchor="middle">Hedge pays</text>
           {liqIn && <rect className="z-liq" x={m.dir > 0 ? sx(x0) : sx(m.liq)} y={PAD.t} width={m.dir > 0 ? sx(m.liq) - sx(x0) : sx(x1) - sx(m.liq)} height={H - PAD.t - PAD.b} />}
           <line className="g-zero" x1={PAD.l} x2={W - PAD.r} y1={sy(0)} y2={sy(0)} />
           <text className="t-axis" x={PAD.l - 6} y={sy(0) + 4} textAnchor="end">$0</text>
@@ -106,8 +106,7 @@ export function PayoffChart({ quote }: { quote: Quote }) {
           </div>
         )}
       </div>
-      {liqIn ? <p className="hb-caption app-chart-note">Shaded red: your position would be closed early (liquidated) before the protection pays.</p>
-        : <p className="hb-caption app-chart-note">Liquidation is around {usd(m.liq)}, beyond this range. Protection pays only at settlement and cannot stop it.</p>}
+      {liqIn && <p className="hb-caption app-chart-note">Shaded red: the perp would be liquidated before the hedge pays.</p>}
     </figure>
   );
 }

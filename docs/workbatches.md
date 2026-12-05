@@ -346,3 +346,21 @@ Improve the user-facing workflow first through the backend API/CLI: human-readab
     The tiles and chart illustrate combined outcomes treating 1 mUSDC as $1 and say so. Receipts and positions still report the paper perp and the hedge separately.
 
     **Verification:** 203 node tests passed. App type-check and build clean. Screenshots checked in Night, Day and a 390 px phone width, with no page errors. The browser journeys were updated for the new layout. In the first full run, 8/9 passed: the paused/successor journey failed once. The cause was not captured, and it passed on every rerun: 4 alone, then 3 consecutive full runs at 9/9. It is recorded as an open flake. The fixture's prices are illustrative and make protection look cheaper than a real pool would.
+
+95. **Hedge slider and defaults (fixture app, Dec 5).** Ilhan asked to call it a "hedge", not "protection", to simplify one step further, and to make the hedge amount a slider with good defaults.
+    - **Wording.** All user-facing "protection" copy is now "hedge": the ticket, chart legend, review list, receipts and practice-mode note.
+    - **Slider.** The Light/Balanced/Full buttons became one native range input for hedge coverage: 10–100% in steps of 5. Its live label reads "covers about half of a bad move". The Light/Half/Full ticks sit at their true positions and are clickable. Each move requotes after 300 ms, and the last quote stays dimmed while the new one loads, so the page doesn't jump. Keyboard arrows work, and `aria-valuetext` gives the percentage and its meaning.
+    - **Defaults:**
+      - 1 SOL, long.
+      - Hedge 50%: about half the cost of a full hedge for half the cover on a bad move.
+      - Paper leverage 3x, down from 5x. Estimated liquidation then sits about 33% away, out of reach of one quarter-hour round.
+      - Slippage 100 bps.
+      - The hedge price limit is automatic at 5% of the trade value (1–250 mUSDC) unless the user sets one. In a probe across 0.5–10 SOL, both sides and 10/50/100% hedge, every quote fit inside the automatic limit.
+    - **Leaner ticket.**
+      - Step numbers and the subtitle are gone; a "Settles HH:MM UTC · countdown" chip sits by the title.
+      - One sentence: "Hedge costs X mUSDC. It pays at least Y mUSDC if SOL ends below $Z at HH:MM UTC."
+      - Tile subtitles are short ("vs −$3.42 unhedged").
+      - Two chart notes merged into one line: the hedge pays only at settlement and can't stop an earlier liquidation, and the perp is simulated.
+      - The strike-equality rule moved from the ticket to the review step ("Exactly $Z does not pay") and stays in Details.
+    - **Bug fixed.** A manual refresh did not cancel a still-scheduled automatic quote. That stale request could replace a newer result, for example an "unavailable" notice. This was the root cause of the paused/successor flake recorded in checkpoint 94, which is now closed.
+    - **Verification:** 203 node tests passed. App type-check and build clean. 10/10 browser journeys passed in two consecutive full runs, plus the formerly flaky journey 3/3 alone. A new slider journey checks the 50% default, that more hedge costs more and pays more, keyboard control, and `aria-valuetext`. Screenshots were checked in Night, Day and at a 390 px phone width, with no page errors or horizontal overflow. Still fixture-only: no devnet transaction, real wallet or hosted API.

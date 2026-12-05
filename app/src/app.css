@@ -75,6 +75,28 @@
 .app-chips button { font: inherit; font-family: var(--font-mono); color: var(--ink); background: transparent; border: 1px solid var(--line-strong); border-radius: var(--radius-pill);
   padding: 0 14px; cursor: pointer; min-height: 40px; }
 .app-chips button[aria-pressed="true"] { border-color: var(--hedge); color: var(--hedge); }
+.app-h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 650; }
+.app-between { justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
+/* Hedge slider: native range, filled to the thumb in the hedge colour. */
+.app-slider { display: flex; flex-direction: column; gap: var(--space-2); }
+.app-slider label { font-size: 15px; }
+.app-slider-value { font-size: 20px; color: var(--hedge); }
+.app-slider input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 28px; background: transparent; margin: 0; cursor: pointer; accent-color: var(--hedge); }
+.app-slider input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px;
+  background: linear-gradient(to right, var(--hedge) 0 var(--fill), var(--line-strong) var(--fill) 100%); }
+.app-slider input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; background: var(--line-strong); }
+.app-slider input[type="range"]::-moz-range-progress { height: 8px; border-radius: 4px; background: var(--hedge); }
+.app-slider input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -8px; border-radius: 50%;
+  background: var(--surface-raised); border: 3px solid var(--hedge); box-shadow: 0 1px 2px rgb(0 0 0 / .25); }
+.app-slider input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--surface-raised); border: 3px solid var(--hedge); }
+.app-slider input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: 4px; }
+.app-slider-ticks { position: relative; height: 18px; margin: 0 12px; font-size: 12px; }
+.app-slider-ticks button { position: absolute; transform: translateX(-50%); font: inherit; color: var(--ink-muted); background: none; border: 0; padding: 0; cursor: pointer; }
+.app-slider-ticks button:first-child { transform: translateX(-12px); }
+.app-slider-ticks button:last-child { transform: translateX(calc(-100% + 12px)); }
+.app-stale { opacity: .6; transition: opacity .15s; }
+.app-foot { display: flex; gap: 6px; align-items: flex-start; margin: 0; }
+.app-foot svg { flex: none; margin-top: 2px; }
 .app-more summary { cursor: pointer; color: var(--ink-muted); font-size: 13px; font-weight: 500; }
 .app-more[open] summary { margin-bottom: var(--space-3); }
 .app-inline { display: inline-flex; align-items: center; gap: 6px; }
