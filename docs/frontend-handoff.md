@@ -39,6 +39,22 @@ Keep three environments distinct:
 - **At cutoff:** disable the hedge sale, not the position view. Show “Awaiting resolution”; the perp does not expire with the hedge. After resolution distinguish “Claimable,” “No payout,” and “Claimed.” Show actual payout only after finalized proof. A claim can consume the whole supplied outcome-token account; preview the exact affected balances and block or explain any shared-account ambiguity. Do not offer automatic rolls, guaranteed refunds, or automatic settlement unless a verified backend policy supports them.
 - **Activity:** a chronological, wallet-scoped record of quote/action attempts and finalized evidence, with original explorer links, fees, token amounts, and recovery guidance. Include independent venue/cluster labels and last-verified timestamps; do not treat unavailable status as an empty portfolio.
 
+## Fixture build (Dec 5, 2026)
+
+`app/` is a Vite + React app on the design system, served with the browser intent API by `node scripts/serve-fixture-app.cjs` on 127.0.0.1 after `npm install && npm run build` in `app/`. It covers steps 1–4 above against the deterministic fixture venue, with a test key that the browser generates. Browser journeys live in `app/e2e/journey.e2e.cjs`. Routes:
+
+- `GET /v1/markets`
+- `POST /v1/quotes`
+- `POST /v1/intents`
+- `GET /v1/intents`, `/v1/intents/pending`, `/v1/intents/by-client/:clientIntentId` and `/v1/intents/:id`
+- `POST /v1/intents/:id/signed` and `/v1/intents/:id/reject`
+- `GET /v1/positions` and `/v1/positions/:id`
+- `POST /v1/positions/:id/exit-quote` and `/v1/positions/:id/close-paper-perp`
+- `/v1/auth/*` as before
+- `/fixture/control`, fixture builds only
+
+The devnet build swaps the fixture venue for the reviewed pm-AMM market and a Wallet Standard wallet. The contract stays the same.
+
 ## Wiring: existing adapters vs. the browser API still to build
 
 | Surface | Available locally | Frontend integration to build |

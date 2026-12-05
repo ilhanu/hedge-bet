@@ -1,0 +1,47 @@
+/* App layout only. Colors, type and spacing come from design-system tokens. */
+* { box-sizing: border-box; }
+.app { min-height: 100vh; }
+.app-header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
+  padding: var(--space-3) var(--space-5); background: var(--surface); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.app-brand { display: flex; align-items: center; gap: var(--space-2); font-family: var(--font-display); font-size: 19px; }
+.app-tabs { display: flex; gap: var(--space-1); }
+.app-tabs button, .app-theme, .app-dev button { font: inherit; font-size: 13px; font-weight: 500; color: var(--ink-muted); background: transparent;
+  border: 1px solid transparent; border-radius: var(--radius-md); padding: 6px 12px; cursor: pointer; }
+.app-tabs button[aria-current="page"] { color: var(--ink); border-color: var(--line-strong); background: var(--surface-raised); }
+.app-tabs button:focus-visible, .app-theme:focus-visible, .app-dev button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.app-main { max-width: 1180px; margin: 0 auto; padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-5); }
+.app-fixture { margin: calc(-1 * var(--space-3)) 0 0; font-size: 12px; color: var(--ink-muted); text-align: center; }
+.app-h2 { font-family: var(--font-display); font-size: 22px; line-height: 28px; margin: 0; }
+.app-trade { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 460px); gap: var(--space-5); align-items: start; }
+@media (max-width: 920px) { .app-trade { grid-template-columns: 1fr; } }
+.app-col { display: flex; flex-direction: column; gap: var(--space-3); }
+.app-row { display: flex; align-items: center; gap: var(--space-2); }
+.app-wrap { flex-wrap: wrap; }
+.app-between { justify-content: space-between; }
+.app-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.app-grid2 > *, .app-grid2 .hb-field-box { min-width: 0; }
+@media (max-width: 520px) { .app-grid2 { grid-template-columns: 1fr; } }
+.app-select { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: 13px; font-weight: 500; color: var(--ink-muted); }
+.app-select select { font: inherit; color: var(--ink); background: var(--surface-sunken); border: 1px solid var(--line-strong); border-radius: var(--radius-md); padding: 6px 10px; }
+.app-check { display: flex; align-items: center; gap: var(--space-2); font-size: 13px; }
+.app-intent { border-color: var(--line-strong); }
+.app-review { display: grid; gap: 6px; margin: 0; }
+.app-review > div { display: grid; grid-template-columns: minmax(120px, 200px) 1fr; gap: var(--space-3); }
+.app-review dt { color: var(--ink-muted); font-size: 13px; }
+.app-review dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.app-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.app-checks .ok { color: var(--hedge); }
+.app-checks .bad { color: var(--danger); }
+.app-highlight { outline: 2px solid var(--hedge); outline-offset: 4px; border-radius: var(--radius-lg); }
+.app-ledger { font-size: 13px; padding: 0 var(--space-2); }
+.app-ledger summary { cursor: pointer; color: var(--ink-muted); }
+.app-sheet { border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--surface-raised); color: var(--ink);
+  box-shadow: var(--shadow-pop); padding: var(--space-5); width: min(520px, calc(100vw - 32px)); }
+.app-sheet::backdrop { background: rgb(0 0 0 / 0.55); }
+.app-message { white-space: pre-wrap; font-family: var(--font-mono); font-size: 12px; background: var(--surface-sunken); padding: var(--space-3);
+  border-radius: var(--radius-md); margin: 0; overflow-wrap: anywhere; }
+.app-dev { position: fixed; right: var(--space-4); bottom: var(--space-4); z-index: 6; background: var(--surface-raised); border: 1px dashed var(--paper-line);
+  border-radius: var(--radius-lg); padding: var(--space-2); max-width: 320px; }
+.app-dev.is-open { padding: var(--space-3); }
+.app-dev-toggle { color: var(--paper) !important; }
+.app-dev .app-wrap button { border-color: var(--line-strong); color: var(--ink); }

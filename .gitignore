@@ -18,3 +18,9 @@ id.json
 
 # Signed transaction packets (including devnet).
 *.packet
+
+# Fixture app build output and browser test artifacts.
+/app/node_modules/
+/app/dist/
+/app/test-results/
+/app/playwright-report/
