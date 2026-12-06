@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DS } from './ds';
 import { usd, fmt, hhmm } from './format';
 import { PayoffChart } from './PayoffChart';
+import { Explain } from './Explain';
 import { makePlan, PlanError, eligible, type Executable, type Market } from './lib/plan.ts';
 import { upfront, type Side } from './lib/hedge.ts';
 import { executeOpen, phx, pm } from './chain';
@@ -120,6 +121,7 @@ export function Trade({ markets, conn, margin, usdc, onDone, onError, onConnect 
           : <Button variant="primary" disabled={!plan || !!stage || needMargin > 0 || needUsdc > 0} onClick={open}>
               {stage ? stage + '…' : (hedged ? 'Open hedged ' : 'Open ') + side + (hedged ? '' : ' (no hedge)')}
             </Button>}
+        <Explain />
         <p className="hb-caption">The hedge pays at expiry only; the perp can be liquidated before that. Hedge markets are third-party pm-AMM markets resolved by their creators. Prices refresh every 10s and are re-quoted right before you sign.</p>
       </div>
     </section>

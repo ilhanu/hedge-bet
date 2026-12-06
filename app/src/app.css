@@ -206,3 +206,7 @@
 .app-chart-empty { min-height: 220px; display: grid; place-items: center; color: var(--ink-muted); border: 1px dashed var(--line); border-radius: var(--radius-lg); }
 .app-link { font: inherit; background: none; border: 0; color: var(--ink-muted); text-decoration: underline; cursor: pointer; }
 .app-lede { color: var(--ink-muted); margin: 0; }
+
+.app-explain summary { cursor: pointer; }
+.app-explain ol { margin: var(--space-2) 0 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-muted); }
+.app-explain ol strong { color: var(--ink); }

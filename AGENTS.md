@@ -1,6 +1,11 @@
 # AGENTS.md: hedge-bet
 
-Mainnet app: Phoenix SOL perp + pm-AMM hedge in one atomic transaction. Static frontend, no backend.
+Interface over Phoenix SOL perps + EXISTING pm-AMM markets (we never create markets). Static frontend, no backend.
+
+- **devnet (default, `VITE_CLUSTER=devnet`)**: hedge = real pm-AMM swap in devnet mUSDC; Phoenix is mainnet-only, so the perp is simulated (paper, localStorage) from the live Phoenix mainnet book and recorded only after the hedge confirms.
+- **mainnet (`VITE_CLUSTER=mainnet`)**: Phoenix IOC + optional hedge in one atomic transaction.
+- Markets are discovered on chain (`lib/discover.ts`) and used only when the name states a clear SOL strike (`parseTerms`).
+- RPC: `VITE_RPC_URLS` ordered (primary OrbitFlare, fallback Helius), see `lib/rpc.ts`.
 
 ## Rules
 - Never sign or send mainnet transactions without Ilhan's explicit go-ahead. Ops scripts are dry-run unless `--send`.
@@ -9,7 +14,8 @@ Mainnet app: Phoenix SOL perp + pm-AMM hedge in one atomic transaction. Static f
 - Keep `app/src/lib/*` free of browser-only APIs and non-erasable TS (no enums, no parameter properties):
   Node runs these files directly via type stripping in tests and ops.
 - `@pm-amm/sdk` is injected (`createPmAmm({ sdk, web3, spl, connection })`). Raw Node cannot ESM-import it.
-- Market catalog = `app/public/markets.json`, written by `ops/create-market.mjs`. The app re-checks authority and endTs on chain.
+- No market creation and no catalog: `ops/markets.mjs` lists what discovery finds.
+- Real devnet check: `test/devnet/hedge.devnet.mjs` (needs `CLUSTER=devnet RPC_URLS=... [TEST_KEYPAIR=...]`).
 
 ## Commands
 - `npm test`: unit tests (pure maths, market selection)
