@@ -64,7 +64,8 @@ export function createPmAmm({ sdk, web3, spl, connection, collateralMint = USDC_
     /** Fetch markets in one RPC call; missing or foreign accounts are dropped. */
     async fetchMarkets(addresses: string[]): Promise<HedgeMarket[]> {
       if (!addresses.length) return [];
-      const infos = await connection.getMultipleAccountsInfo(addresses.map(pk));
+      const infos: any[] = [];
+      for (let i = 0; i < addresses.length; i += 100) infos.push(...(await connection.getMultipleAccountsInfo(addresses.slice(i, i + 100).map(pk))));
       const out: HedgeMarket[] = [];
       infos.forEach((info: any, i: number) => {
         if (!info || info.owner.toBase58() !== PM_AMM_PROGRAM) return;
@@ -75,6 +76,26 @@ export function createPmAmm({ sdk, web3, spl, connection, collateralMint = USDC_
         } catch { /* not a market */ }
       });
       return out;
+    },
+
+    /** Decode raw market accounts (e.g. from getProgramAccounts). */
+    decodeRaw(rows: { address: string; data: Uint8Array }[]): HedgeMarket[] {
+      const out: HedgeMarket[] = [];
+      for (const r of rows) {
+        try {
+          const a = client.program.coder.accounts.decode('market', Buffer.from(r.data));
+          if (a.collateralMint.toBase58() === collateralMint) out.push(decode(r.address, a));
+        } catch { /* not a market */ }
+      }
+      return out;
+    },
+
+    /** USDC (raw) held in each market's vault, i.e. the pool size. */
+    async vaultBalances(markets: HedgeMarket[]): Promise<number[]> {
+      const vaults = markets.map((m) => m.raw.vault);
+      const infos: any[] = [];
+      for (let i = 0; i < vaults.length; i += 100) infos.push(...(await connection.getMultipleAccountsInfo(vaults.slice(i, i + 100))));
+      return infos.map((info) => (info && info.data.length >= 72 ? Number(Buffer.from(info.data).readBigUInt64LE(64)) : 0));
     },
 
     /** Exact quote (2% fee included) for a USDC -> outcome buy, raw 6dp units. */

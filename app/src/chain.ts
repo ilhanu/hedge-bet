@@ -2,31 +2,33 @@
 import * as web3 from '@solana/web3.js';
 import * as spl from '@solana/spl-token';
 import * as sdk from '@pm-amm/sdk';
-import { compileTransaction, createSolanaRpc, getBase64EncodedWireTransaction, getTransactionEncoder, type Instruction } from '@solana/kit';
+import { compileTransaction, getBase64EncodedWireTransaction, getTransactionEncoder, type Instruction } from '@solana/kit';
 import { createPhoenix } from './lib/phoenix.ts';
 import { createPmAmm } from './lib/pmamm.ts';
 import { buildMessage, computeBudget, MAX_TX_BYTES } from './lib/tx.ts';
-import type { CatalogEntry, Market } from './lib/plan.ts';
-import { CATALOG_URL, MARKET_AUTHORITY, PRIORITY_MICROLAMPORTS, RPC_URL } from './config';
+import { openInstructions, type Executable } from './lib/plan.ts';
+import { discoverMarkets, parseTerms, type Market } from './lib/discover.ts';
+import { createFallbackFetch, createFallbackRpc } from './lib/rpc.ts';
+import { emptyAccount, openPaper, type PaperAccount } from './lib/paper.ts';
+import { COLLATERAL_MINT, FAUCET_URL, PAPER_PERPS, PHOENIX_RPC_URL, PRIORITY_MICROLAMPORTS, RPC_URLS } from './config';
 import { signTransaction, type Connected } from './wallet';
 
-export const rpc = createSolanaRpc(RPC_URL);
-export const connection = new web3.Connection(RPC_URL, 'confirmed');
-export const phx = createPhoenix({ rpcUrl: RPC_URL });
-export const pm = createPmAmm({ sdk, web3, spl, connection });
+/** pm-AMM swaps run the pm-AMM math on chain and can use well over 600k CU. */
+export const SWAP_CU = 1_400_000;
+
+export const rpc = createFallbackRpc(RPC_URLS);
+export const connection = new web3.Connection(RPC_URLS[0], { commitment: 'confirmed', fetch: createFallbackFetch(RPC_URLS) as any });
+export const phx = createPhoenix({ rpcUrl: PHOENIX_RPC_URL });
+export const pm = createPmAmm({ sdk, web3, spl, connection, collateralMint: COLLATERAL_MINT });
 
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 
-/** Reviewed markets from the catalog, verified against chain (authority, collateral, terms). */
-export async function loadMarkets(): Promise<Market[]> {
-  const entries: CatalogEntry[] = await fetch(CATALOG_URL, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : []));
-  const live = await pm.fetchMarkets(entries.map((e) => e.address));
-  return live.flatMap((m) => {
-    const e = entries.find((x) => x.address === m.address)!;
-    if (MARKET_AUTHORITY && m.authority !== MARKET_AUTHORITY) return [];
-    if (m.endTs !== e.endTs) return [];
-    return [{ ...m, strike: e.strike }];
-  });
+/** Open SOL markets found on chain, plus any extra markets we hold positions in (e.g. expired ones to claim). */
+export async function loadMarkets(extra: string[] = []): Promise<Market[]> {
+  const found = await discoverMarkets(rpc, pm, COLLATERAL_MINT);
+  const missing = extra.filter((a) => !found.some((m) => m.address === a));
+  const more = missing.length ? await pm.fetchMarkets(missing) : [];
+  return [...found, ...more.map((m) => ({ ...m, terms: parseTerms(m.name), poolUsd: 0 }))];
 }
 
 export async function usdcBalance(owner: string): Promise<number> {
@@ -87,4 +89,39 @@ export async function activatePhoenix(c: Connected): Promise<string> {
   const signed = await signTransaction(c, new Uint8Array(getTransactionEncoder().encode(tx)));
   const r: any = await phx.sendOnboarding(owner, b64(signed));
   return r.signature;
+}
+
+/** Devnet faucet: 1,000 mUSDC to the wallet. */
+export async function faucet(owner: string): Promise<string> {
+  const r = await fetch(FAUCET_URL + '/api/faucet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ wallet: owner }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) throw new Error('Faucet failed: ' + (j.error || r.status));
+  return j.signature;
+}
+
+const paperKey = (owner: string) => 'hb.paper.' + owner;
+export const loadPaper = (owner: string): PaperAccount => JSON.parse(localStorage.getItem(paperKey(owner)) || 'null') ?? emptyAccount();
+export const savePaper = (owner: string, a: PaperAccount) => localStorage.setItem(paperKey(owner), JSON.stringify(a));
+
+/**
+ * Open a planned trade. Mainnet: one atomic transaction (Phoenix IOC + optional hedge).
+ * Devnet: the hedge is a real devnet swap; the perp is simulated and only recorded after the
+ * swap confirms, so a failed hedge never leaves a dangling perp.
+ */
+export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: string) => void): Promise<{ sig: string | null; child?: number }> {
+  const owner = c.account.address;
+  if (!PAPER_PERPS) {
+    const { ixs, child } = await openInstructions(phx, pm, owner, plan);
+    return { sig: await sendIxs(c, ixs, 1_200_000, onStage), child };
+  }
+  const before = loadPaper(owner);
+  openPaper(before, { side: plan.perp.side, size: plan.perp.size, entry: plan.perp.avgPrice, margin: plan.perp.margin, liquidation: plan.perp.liquidation, fee: plan.perp.fee, hedge: null }); // balance check first
+  let sig: string | null = null;
+  if (plan.hedge && plan.market) {
+    const dir = plan.hedge.outcome === 'yes' ? 'usdcToYes' : 'usdcToNo';
+    sig = await sendIxs(c, await pm.buildSwap(owner, plan.market, dir, plan.amountIn, plan.minOut), SWAP_CU, onStage);
+  }
+  const hedge = plan.hedge && plan.market && sig ? { market: plan.market.address, name: plan.market.name, outcome: plan.hedge.outcome, tokens: plan.hedge.tokens, premium: plan.hedge.premium, sig } : null;
+  savePaper(owner, openPaper(loadPaper(owner), { side: plan.perp.side, size: plan.perp.size, entry: plan.perp.avgPrice, margin: plan.perp.margin, liquidation: plan.perp.liquidation, fee: plan.perp.fee, hedge }));
+  return { sig };
 }

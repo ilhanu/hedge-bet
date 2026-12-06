@@ -2,11 +2,11 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type P
 import { payoff, type Plan } from './lib/hedge.ts';
 import { usd } from './format';
 
-/** Result at expiry for a SOL price, with and without the hedge (hedge at its minimum payout). */
+/** Result at expiry for a SOL price, with and without the hedge (hedge at its minimum payout). Only rendered when plan.hedge exists. */
 export function outcomeModel(plan: Plan) {
   const p = payoff(plan);
-  return { strike: plan.hedge.strike, liq: plan.perp.liquidation, entry: plan.perp.avgPrice, dir: plan.perp.side === 'long' ? 1 : -1,
-    without: p.perpOnly, with: p.hedged, pays: p.pays, premium: plan.hedge.premium, payout: plan.hedge.minTokens };
+  return { strike: plan.hedge!.strike, liq: plan.perp.liquidation, entry: plan.perp.avgPrice, dir: plan.perp.side === 'long' ? 1 : -1,
+    without: p.perpOnly, with: p.hedged, pays: p.pays, premium: plan.hedge!.premium, payout: plan.hedge!.minTokens };
 }
 
 const H = 220, PAD = { l: 40, r: 64, t: 26, b: 26 };
@@ -62,7 +62,7 @@ export function PayoffChart({ plan }: { plan: Plan }) {
   return (
     <figure className="app-chart" aria-labelledby={`${id}-cap`}>
       <figcaption id={`${id}-cap`} className="app-chart-cap">
-        <span>Your result at {new Date(plan.hedge.endTs * 1000).toISOString().slice(11, 16)} UTC, by SOL price</span>
+        <span>Your result at {new Date(plan.hedge!.endTs * 1000).toISOString().slice(11, 16)} UTC, by SOL price</span>
         <span className="app-legend" aria-hidden="true">
           <span><i className="k-with" />With hedge</span><span><i className="k-without" />Without</span>
         </span>

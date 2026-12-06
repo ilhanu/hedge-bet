@@ -1,12 +1,14 @@
 // Pure hedge maths: no network, no SDKs. Shared by the app, ops scripts and tests.
 //
-// A Hedge Bet position is a Phoenix SOL perp plus pm-AMM outcome tokens that pay 1 USDC each
-// if SOL finishes on the losing side of the strike at the market's expiry:
-//   long  perp -> buy YES on "SOL below $K"  (K under entry)
-//   short perp -> buy NO  on "SOL below $K"  (K over entry; NO = "at or above")
+// A Hedge Bet position is a Phoenix SOL perp, optionally paired with pm-AMM outcome tokens that pay
+// 1 USDC each if SOL finishes on the losing side of a strike at the market's expiry. Markets come in
+// two shapes (parsed from their names, see discover.ts):
+//   kind 'below' ("SOL below $K"): YES pays if SOL < K   -> long buys YES (K < entry), short buys NO (K > entry)
+//   kind 'above' ("SOL above $K"): YES pays if SOL > K   -> long buys NO  (K < entry), short buys YES (K > entry)
 
 export type Side = 'long' | 'short';
 export type Outcome = 'yes' | 'no';
+export type Kind = 'below' | 'above';
 
 export interface BookLevel { price: number; size: number } // size in SOL
 export interface Book { bids: BookLevel[]; asks: BookLevel[] }
@@ -39,9 +41,16 @@ export function walkBook(book: Book, side: Side, size: number, takerFee: number,
 }
 
 /** Which outcome token hedges a perp side, given the market strike. Null if the strike is not adverse. */
-export function hedgeOutcome(side: Side, entry: number, strike: number): Outcome | null {
-  if (side === 'long') return strike < entry ? 'yes' : null;
-  return strike > entry ? 'no' : null;
+export function hedgeOutcome(side: Side, entry: number, strike: number, kind: Kind = 'below'): Outcome | null {
+  if (side === 'long' ? !(strike < entry) : !(strike > entry)) return null;
+  // long fears SOL < K: that is YES on a 'below' market, NO on an 'above' market (and mirrored for short)
+  return (side === 'long') === (kind === 'below') ? 'yes' : 'no';
+}
+
+/** Does this outcome pay at expiry price x? */
+export function outcomePays(kind: Kind, outcome: Outcome, strike: number, x: number): boolean {
+  const yes = kind === 'below' ? x < strike : x > strike;
+  return outcome === 'yes' ? yes : !yes;
 }
 
 /** USDC the hedge should pay to offset pct% of the perp loss at the strike. */
@@ -73,7 +82,7 @@ export function liquidationEstimate(side: Side, entry: number, leverage: number,
 
 export interface Plan {
   perp: PerpFill & { leverage: number; margin: number; liquidation: number };
-  hedge: { outcome: Outcome; strike: number; endTs: number; premium: number; tokens: number; minTokens: number; target: number };
+  hedge: { outcome: Outcome; kind: Kind; strike: number; endTs: number; premium: number; tokens: number; minTokens: number; target: number } | null;
 }
 
 /** Result at expiry for a SOL price x, with and without the hedge (hedge at its minimum payout). */
@@ -83,10 +92,10 @@ export function payoff(plan: Plan) {
   const feeRate = perp.notional > 0 ? perp.fee / perp.notional : 0;
   const liquidated = (x: number) => (perp.side === 'long' ? x <= perp.liquidation : x >= perp.liquidation);
   const perpOnly = (x: number) => (liquidated(x) ? -perp.margin : (x - perp.avgPrice) * perp.size * dir - x * perp.size * feeRate) - perp.fee;
-  const pays = (x: number) => (x < hedge.strike) === (hedge.outcome === 'yes');
-  const hedgeNet = (x: number) => (pays(x) ? hedge.minTokens : 0) - hedge.premium;
+  const pays = (x: number) => !!hedge && outcomePays(hedge.kind, hedge.outcome, hedge.strike, x);
+  const hedgeNet = (x: number) => (hedge ? (pays(x) ? hedge.minTokens : 0) - hedge.premium : 0);
   return { perpOnly, hedgeNet, hedged: (x: number) => perpOnly(x) + hedgeNet(x), pays };
 }
 
 /** USDC the user commits up front: perp margin (moved to an isolated account) + hedge premium + entry fee. */
-export const upfront = (plan: Plan) => plan.perp.margin + plan.hedge.premium + plan.perp.fee;
+export const upfront = (plan: Plan) => plan.perp.margin + (plan.hedge?.premium ?? 0) + plan.perp.fee;

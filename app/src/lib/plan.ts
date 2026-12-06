@@ -1,14 +1,18 @@
-// Turns user inputs + live venue state into a concrete, executable plan. Shared by the app and fork tests.
+// Turns user inputs + live venue state into a concrete plan. The perp always works; the hedge is
+// added when an open market with clear terms and enough liquidity fits the trade.
 import { coverageTarget, hedgeOutcome, liquidationEstimate, solveAmountIn, walkBook, type Plan, type Side } from './hedge.ts';
-import type { HedgeMarket, PmAmm } from './pmamm.ts';
+import type { PmAmm } from './pmamm.ts';
 import type { Phoenix } from './phoenix.ts';
+import type { Market } from './discover.ts';
 
-export interface CatalogEntry { address: string; strike: number; endTs: number }
-export interface Market extends HedgeMarket { strike: number }
+export type { Market };
 export interface Inputs { side: Side; size: number; leverage: number; hedgePct: number; slippageBps: number }
-export interface Executable extends Plan { market: Market; amountIn: number; minOut: number }
+export interface Executable extends Plan { market: Market | null; amountIn: number; minOut: number; note: string | null }
 
 export const MIN_TIME_LEFT = 10 * 60;          // don't sell hedges that expire in under 10 minutes
+export const MIN_POOL_USD = 50;                // ignore near-empty pools
+export const GOOD_POOL_USD = 250;              // preferred: enough depth for a meaningful hedge
+export const GOOD_TIME_LEFT = 60 * 60;         // preferred: at least an hour of protection
 export const MAX_PREMIUM = 5_000 * 1e6;        // safety cap on one hedge buy (raw USDC)
 
 export class PlanError extends Error {
@@ -16,11 +20,16 @@ export class PlanError extends Error {
   constructor(code: string, message: string) { super(message); this.code = code; }
 }
 
-/** Open, unresolved markets whose strike protects this side at this entry, nearest expiry first. */
+/**
+ * Open markets with clear terms and liquidity whose strike protects this side. Markets with a decent
+ * pool and at least an hour left come first; within that, nearest expiry, then strike nearest entry.
+ */
 export function eligible(markets: Market[], side: Side, entry: number, now = Date.now() / 1000): Market[] {
+  const good = (m: Market) => (m.poolUsd >= GOOD_POOL_USD && m.endTs - now >= GOOD_TIME_LEFT ? 0 : 1);
   return markets
-    .filter((m) => !m.resolved && m.endTs - now > MIN_TIME_LEFT && hedgeOutcome(side, entry, m.strike))
-    .sort((a, b) => a.endTs - b.endTs || Math.abs(entry - a.strike) - Math.abs(entry - b.strike));
+    .filter((m) => m.terms && !m.resolved && m.endTs - now > MIN_TIME_LEFT && m.poolUsd >= MIN_POOL_USD
+      && hedgeOutcome(side, entry, m.terms.strike, m.terms.kind))
+    .sort((a, b) => good(a) - good(b) || a.endTs - b.endTs || Math.abs(entry - a.terms!.strike) - Math.abs(entry - b.terms!.strike));
 }
 
 export async function makePlan(phx: Phoenix, pm: PmAmm, markets: Market[], input: Inputs, chosen?: string): Promise<Executable> {
@@ -29,33 +38,34 @@ export async function makePlan(phx: Phoenix, pm: PmAmm, markets: Market[], input
   if (input.leverage < 1 || input.leverage > mk.maxLeverage) throw new PlanError('leverage', 'Leverage must be 1 to ' + mk.maxLeverage + 'x.');
   const fill = walkBook(await phx.book(), input.side, input.size, mk.takerFee, input.slippageBps);
   if (!fill) throw new PlanError('thin-book', 'Not enough Phoenix liquidity for that size.');
-  const list = eligible(markets, input.side, fill.avgPrice);
-  const market = chosen ? list.find((m) => m.address === chosen) : list[0];
-  if (!market) throw new PlanError('no-market', 'No open hedge market fits this trade right now.');
-  const outcome = hedgeOutcome(input.side, fill.avgPrice, market.strike)!;
-  const target = coverageTarget(input.size, fill.avgPrice, market.strike, input.hedgePct);
-  const amountIn = solveAmountIn((x) => pm.quoteBuy(market, outcome, x), Math.ceil(target * 1e6), MAX_PREMIUM);
-  if (amountIn === null) throw new PlanError('hedge-too-big', 'That much cover is not available in this market. Lower the hedge or the size.');
-  const out = pm.quoteBuy(market, outcome, amountIn);
   const margin = Math.ceil((fill.notional / input.leverage) * 100) / 100;
+  const perp = { ...fill, leverage: input.leverage, margin, liquidation: liquidationEstimate(input.side, fill.avgPrice, input.leverage, mk.maintenanceShare) };
+  const none = (note: string | null): Executable => ({ perp, hedge: null, market: null, amountIn: 0, minOut: 0, note });
+
+  if (input.hedgePct <= 0) return none(null);
+  const list = eligible(markets, input.side, fill.avgPrice);
+  const market = (chosen && list.find((m) => m.address === chosen)) || list[0];
+  if (!market) return none('No open hedge market fits this trade right now. You can still trade the perp on its own.');
+  const { kind, strike } = market.terms!;
+  const outcome = hedgeOutcome(input.side, fill.avgPrice, strike, kind)!;
+  const target = coverageTarget(input.size, fill.avgPrice, strike, input.hedgePct);
+  const amountIn = solveAmountIn((x) => pm.quoteBuy(market, outcome, x), Math.ceil(target * 1e6), Math.min(MAX_PREMIUM, market.poolUsd * 1e6));
+  if (amountIn === null || amountIn === 0) return none('This market (pool $' + market.poolUsd.toFixed(0) + ') cannot provide that much cover. Lower the hedge % or the size.');
+  const out = pm.quoteBuy(market, outcome, amountIn);
+  const minOut = pm.minOut(out, input.slippageBps);
   return {
-    market, amountIn, minOut: pm.minOut(out, input.slippageBps),
-    perp: { ...fill, leverage: input.leverage, margin, liquidation: liquidationEstimate(input.side, fill.avgPrice, input.leverage, mk.maintenanceShare) },
-    hedge: { outcome, strike: market.strike, endTs: market.endTs, premium: amountIn / 1e6, tokens: out / 1e6, minTokens: pm.minOut(out, input.slippageBps) / 1e6, target },
+    perp, market, amountIn, minOut, note: null,
+    hedge: { outcome, kind, strike, endTs: market.endTs, premium: amountIn / 1e6, tokens: out / 1e6, minTokens: minOut / 1e6, target },
   };
 }
 
-/** Instructions for the atomic open: perp leg first, hedge leg second. */
+/** Mainnet: instructions for the atomic open, perp leg first, optional hedge leg second. */
 export async function openInstructions(phx: Phoenix, pm: PmAmm, owner: string, plan: Executable) {
   const t = await phx.trader(owner);
   if (!t.registered) throw new PlanError('not-onboarded', 'Activate your Phoenix account first.');
   if (t.collateral + 1e-9 < plan.perp.margin) throw new PlanError('low-collateral', 'Deposit at least ' + (plan.perp.margin - t.collateral).toFixed(2) + ' USDC more to Phoenix.');
   const child = phx.pickChild(t);
-  return {
-    child: child.index,
-    ixs: [
-      ...(await phx.buildOpen({ owner, child: child.index, isNew: child.isNew, side: plan.perp.side, size: plan.perp.size, priceLimit: plan.perp.priceLimit, margin: plan.perp.margin })),
-      ...(await pm.buildSwap(owner, plan.market, plan.hedge.outcome === 'yes' ? 'usdcToYes' : 'usdcToNo', plan.amountIn, plan.minOut)),
-    ],
-  };
+  const ixs = await phx.buildOpen({ owner, child: child.index, isNew: child.isNew, side: plan.perp.side, size: plan.perp.size, priceLimit: plan.perp.priceLimit, margin: plan.perp.margin });
+  if (plan.hedge && plan.market) ixs.push(...(await pm.buildSwap(owner, plan.market, plan.hedge.outcome === 'yes' ? 'usdcToYes' : 'usdcToNo', plan.amountIn, plan.minOut)));
+  return { child: child.index, ixs };
 }

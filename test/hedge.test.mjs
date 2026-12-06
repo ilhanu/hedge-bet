@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { walkBook, hedgeOutcome, coverageTarget, solveAmountIn, liquidationEstimate, payoff } from '../app/src/lib/hedge.ts';
-import { eligible } from '../app/src/lib/plan.ts';
 
 const book = { bids: [{ price: 99, size: 1 }, { price: 98, size: 2 }], asks: [{ price: 101, size: 1 }, { price: 102, size: 2 }] };
 
@@ -42,22 +41,9 @@ test('liquidation estimate', () => {
 
 test('payoff: hedge pays below strike for a long', () => {
   const plan = { perp: { side: 'long', size: 1, avgPrice: 100, worstPrice: 100, priceLimit: 101, notional: 100, fee: 0, leverage: 5, margin: 20, liquidation: 90 },
-    hedge: { outcome: 'yes', strike: 95, endTs: 0, premium: 1, tokens: 5, minTokens: 5, target: 5 } };
+    hedge: { outcome: 'yes', kind: 'below', strike: 95, endTs: 0, premium: 1, tokens: 5, minTokens: 5, target: 5 } };
   const p = payoff(plan);
   assert.equal(p.hedged(94), -6 + 5 - 1);
   assert.equal(p.hedged(110), 10 - 1);
   assert.equal(p.perpOnly(80), -20);
-});
-
-test('eligible: adverse strikes only, nearest expiry first, skips closing markets', () => {
-  const now = 1_000_000;
-  const ms = [
-    { address: 'a', strike: 95, endTs: now + 7200, resolved: false },
-    { address: 'b', strike: 97, endTs: now + 3600, resolved: false },
-    { address: 'c', strike: 105, endTs: now + 3600, resolved: false },
-    { address: 'd', strike: 96, endTs: now + 300, resolved: false },
-    { address: 'e', strike: 96, endTs: now + 3600, resolved: true },
-  ];
-  assert.deepEqual(eligible(ms, 'long', 100, now).map((m) => m.address), ['b', 'a']);
-  assert.deepEqual(eligible(ms, 'short', 100, now).map((m) => m.address), ['c']);
 });

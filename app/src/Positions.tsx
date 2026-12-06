@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { DS } from './ds';
-import { usd, fmt, hhmm, signedFmt } from './format';
+import { usd, fmt, signedFmt } from './format';
 import { walkBook } from './lib/hedge.ts';
 import type { Market } from './lib/plan.ts';
 import type { Child } from './lib/phoenix.ts';
-import { phx, pm, sendIxs } from './chain';
+import { phx, pm, sendIxs, SWAP_CU } from './chain';
 import type { Connected } from './wallet';
 
 const { Button, Badge } = DS;
@@ -60,7 +60,7 @@ export function Positions({ conn, children, markets, balances, mid, onDone, onEr
 
   const sell = (h: Holding) => run('s' + h.market.address + h.outcome, async () => {
     const out = pm.quoteSell(h.market, h.outcome, h.amount);
-    const sig = await sendIxs(conn, await pm.buildSwap(owner, h.market, h.outcome === 'yes' ? 'yesToUsdc' : 'noToUsdc', h.amount, pm.minOut(out, SLIPPAGE_BPS)), 1_000_000);
+    const sig = await sendIxs(conn, await pm.buildSwap(owner, h.market, h.outcome === 'yes' ? 'yesToUsdc' : 'noToUsdc', h.amount, pm.minOut(out, SLIPPAGE_BPS)), SWAP_CU);
     return ['Sold hedge for about ' + usd(out / 1e6), sig];
   });
 
@@ -72,7 +72,7 @@ export function Positions({ conn, children, markets, balances, mid, onDone, onEr
   if (!open.length && !holdings.length) return null;
   return (
     <section className="app-col">
-      <h2 className="app-h2">Your positions</h2>
+      <h2 className="app-h2">{open.length ? 'Your positions' : 'Hedge tokens'}</h2>
       {open.map((c) => {
         const side = c.size > 0 ? 'long' : 'short';
         const pnl = (mid - c.entry) * c.size;
@@ -85,7 +85,7 @@ export function Positions({ conn, children, markets, balances, mid, onDone, onEr
               <Badge tone={(pnl >= 0 ? 'hedge' : 'danger') as any}>{signedFmt(pnl)} USDC</Badge>
             </div>
             <div className="hb-caption">Entry {usd(c.entry)} · mark {usd(mid)} · margin {usd(c.collateral)} · Phoenix subaccount #{c.index}</div>
-            {m && <div className="hb-caption">Hedge: {(balances[m.address]?.[link.outcome] ?? 0) / 1e6} {link.outcome.toUpperCase()} on SOL below {usd(m.strike)} at {hhmm(m.endTs * 1000)} UTC</div>}
+            {m && <div className="hb-caption">Hedge: {(balances[m.address]?.[link.outcome] ?? 0) / 1e6} {link.outcome.toUpperCase()} on “{m.name}”</div>}
             <Button variant="secondary" disabled={!!busy} onClick={() => closePosition(c)}>{busy === 'c' + c.index ? 'Closing…' : m && status(m, now) === 'trading' ? 'Close perp + sell hedge' : 'Close perp'}</Button>
           </div>
         );
@@ -96,7 +96,7 @@ export function Positions({ conn, children, markets, balances, mid, onDone, onEr
         return (
           <div className="app-card" key={h.market.address + h.outcome}>
             <div className="app-row app-between app-wrap">
-              <strong>{fmt(h.amount / 1e6)} {h.outcome.toUpperCase()} · SOL below {usd(h.market.strike)}</strong>
+              <strong>{fmt(h.amount / 1e6)} {h.outcome.toUpperCase()} · {h.market.name}</strong>
               <Badge tone={(st === 'trading' ? 'neutral' : won ? 'hedge' : 'neutral') as any}>{st === 'trading' ? 'trading' : st === 'awaiting' ? 'awaiting resolution' : won ? 'won' : 'expired worthless'}</Badge>
             </div>
             <div className="hb-caption">Expiry {new Date(h.market.endTs * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC</div>
