@@ -8,6 +8,7 @@ Interface over Phoenix SOL perps + EXISTING pm-AMM markets (we never create mark
 - RPC: `VITE_RPC_URLS` ordered (primary OrbitFlare, fallback Helius), see `lib/rpc.ts`.
 
 ## Rules
+- Commit as ilhanu (repo-local git config, GitHub noreply email). Vercel refuses deploys from unknown commit authors.
 - Never sign or send mainnet transactions without Ilhan's explicit go-ahead. Ops scripts are dry-run unless `--send`.
 - Keep open/close atomic: perp IOC with min fill = full size, swap with minOutput, both in one transaction. Any
   change to instruction order or composition needs `npm run test:fork` green.
