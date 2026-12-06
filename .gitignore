@@ -25,3 +25,4 @@ id.json
 /app/test-results/
 /app/playwright-report/
 .shots/
+app/public/markets.fork.json
