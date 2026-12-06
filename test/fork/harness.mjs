@@ -1,5 +1,7 @@
 // Mainnet-fork end-to-end check (Surfpool, --skip-signature-verification). No real funds.
 import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createSolanaRpc, generateKeyPairSigner, pipe, createTransactionMessage, setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash, appendTransactionMessageInstructions, compileTransaction,
   partiallySignTransaction, getBase64EncodedWireTransaction, getSignatureFromTransaction } from '@solana/kit';
@@ -16,6 +18,16 @@ export const rpc = createSolanaRpc(LOCAL);
 export const connection = new web3.Connection(LOCAL, 'confirmed');
 export const pm = createPmAmm({ sdk, web3, spl, connection });
 export const phx = createPhoenix({ rpcUrl: LOCAL });
+
+/** Start a fresh fork (time travel in one run would leave Phoenix prices stale for the next). */
+export async function startFork() {
+  const proc = spawn(fileURLToPath(new URL('./surfpool.sh', import.meta.url)), [], { stdio: 'ignore', detached: true });
+  for (let i = 0; i < 120; i++) {
+    try { const r = await fetch(LOCAL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' }); if (r.ok) return () => { try { process.kill(-proc.pid, 'SIGTERM'); } catch {} }; } catch {}
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error('surfpool did not start (is it on PATH?)');
+}
 
 export const J = (v) => JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? x.toString() : x));
 

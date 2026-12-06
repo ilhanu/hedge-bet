@@ -1,12 +1,16 @@
 // End-to-end on a Surfpool mainnet fork: real Phoenix + pm-AMM programs and state, fake money.
-// Run: surfpool start --ci --no-tui --no-studio --no-deploy -u <mainnet rpc> -p 18899 -w 18900 --skip-signature-verification
-//      npm run test:fork
-import test from 'node:test';
+// Run: npm run test:fork   (spawns test/fork/surfpool.sh; needs surfpool on PATH)
+//      FORK_URL=http://127.0.0.1:18899 npm run test:fork   (reuse a fork you started yourself)
+import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSigner } from '@solana/kit';
 import { decodeTrader } from '@ellipsis-labs/rise';
 import { walkBook, coverageTarget, solveAmountIn, liquidationEstimate } from '../../app/src/lib/hedge.ts';
-import { fund, createMarket, onboard, send, pm, phx, rpc, cheat, usdcBalance, refreshPhoenix, J } from './harness.mjs';
+import { fund, createMarket, onboard, send, pm, phx, rpc, cheat, usdcBalance, refreshPhoenix, startFork, J } from './harness.mjs';
+
+let stopFork = () => {};
+before(async () => { if (!process.env.FORK_URL) stopFork = await startFork(); });
+after(() => stopFork());
 
 const SIZE = 5;          // SOL
 const LEVERAGE = 5;
@@ -61,6 +65,10 @@ test('open: perp IOC + hedge swap land atomically in one transaction', async () 
   assert.ok(r.ok, J(r));
   assert.ok(r.bytes <= 1232);
   assert.equal((await child(trader.address, 1)).size, SIZE);
+  const t = await phx.trader(trader.address);
+  const c1 = t.children.find((c) => c.index === 1);
+  assert.equal(c1.size, SIZE);
+  assert.ok(Math.abs(c1.entry - plan.fill.avgPrice) / plan.fill.avgPrice < 0.01, 'entry ' + c1.entry);
   assert.ok((await tokens(trader.address, market)).yes >= plan.minOut);
 });
 

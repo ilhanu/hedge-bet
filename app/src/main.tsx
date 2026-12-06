@@ -1,3 +1,5 @@
+import { Buffer } from 'buffer';
+(globalThis as any).Buffer ??= Buffer;
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import '@fontsource-variable/bricolage-grotesque';

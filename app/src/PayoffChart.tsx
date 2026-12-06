@@ -1,25 +1,18 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import type { Quote } from './api';
+import { payoff, type Plan } from './lib/hedge.ts';
 import { usd } from './format';
 
-/** Result at settlement for a SOL price, with and without the hedge (hedge at its minimum payout). */
-export function outcomeModel(q: Quote) {
-  const p = q.perp, h = q.hedge, strike = q.market.terms!.strikeUsd, dir = p.side === 'long' ? 1 : -1;
-  const margin = p.notionalUsd / p.leverage, liq = p.liquidationEstimateUsd as number;
-  const without = (x: number) => {
-    const liquidated = p.side === 'long' ? x <= liq : x >= liq;
-    return liquidated ? -margin : (x - p.entryPriceUsd) * p.quantityBase * dir - p.entryFeeUsd - x * p.quantityBase * p.takerFeeRate;
-  };
-  const pays = (x: number) => (x < strike) === (q.market.outcome === 'yes');
-  const hedgeNet = (x: number) => ((pays(x) ? h.minOutputMicro : 0) - h.premiumMicro) / 1e6;
-  return { strike, liq, entry: p.entryPriceUsd as number, dir, without, with: (x: number) => without(x) + hedgeNet(x), pays,
-    premium: h.premiumMicro / 1e6, payout: h.minOutputMicro / 1e6 };
+/** Result at expiry for a SOL price, with and without the hedge (hedge at its minimum payout). */
+export function outcomeModel(plan: Plan) {
+  const p = payoff(plan);
+  return { strike: plan.hedge.strike, liq: plan.perp.liquidation, entry: plan.perp.avgPrice, dir: plan.perp.side === 'long' ? 1 : -1,
+    without: p.perpOnly, with: p.hedged, pays: p.pays, premium: plan.hedge.premium, payout: plan.hedge.minTokens };
 }
 
 const H = 220, PAD = { l: 40, r: 64, t: 26, b: 26 };
 
-export function PayoffChart({ quote }: { quote: Quote }) {
-  const m = useMemo(() => outcomeModel(quote), [quote]);
+export function PayoffChart({ plan }: { plan: Plan }) {
+  const m = useMemo(() => outcomeModel(plan), [plan]);
   const id = useId();
   // Draw at the real pixel width so text stays legible on phones.
   const box = useRef<HTMLDivElement>(null);
@@ -69,7 +62,7 @@ export function PayoffChart({ quote }: { quote: Quote }) {
   return (
     <figure className="app-chart" aria-labelledby={`${id}-cap`}>
       <figcaption id={`${id}-cap`} className="app-chart-cap">
-        <span>Your result at {new Date(quote.market.endTs * 1000).toISOString().slice(11, 16)} UTC, by SOL price</span>
+        <span>Your result at {new Date(plan.hedge.endTs * 1000).toISOString().slice(11, 16)} UTC, by SOL price</span>
         <span className="app-legend" aria-hidden="true">
           <span><i className="k-with" />With hedge</span><span><i className="k-without" />Without</span>
         </span>

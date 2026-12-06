@@ -41,6 +41,8 @@ function localFonts(): Plugin {
 
 export default defineConfig({
   plugins: [designTokens(), localFonts(), react()],
+  // pm-AMM SDK (Anchor/web3.js) expects a couple of Node globals.
+  define: { 'process.env': {}, global: 'globalThis' },
   server: { fs: { allow: ['..'] } },
   build: { target: 'es2022', sourcemap: false, assetsInlineLimit: 0 },
 });
