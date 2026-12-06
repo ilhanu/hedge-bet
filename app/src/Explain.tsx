@@ -17,8 +17,8 @@ export function Explain() {
     ['Closing and expiry', 'Close is again one transaction: reduce-only order for the full size, margin back to your main Phoenix account, hedge sold back to the pool. Hedges you keep are claimed after the market creator resolves them.'],
   ];
   return (
-    <details className="app-card app-explain">
-      <summary><strong>What happens when you open a trade?</strong></summary>
+    <details className="app-explain">
+      <summary>How does a hedged trade work?</summary>
       <ol>{steps.map(([t, d]) => <li key={t}><strong>{t}.</strong> {d}</li>)}</ol>
       <p className="hb-caption">Non-custodial: every step that moves funds is a transaction you sign in your wallet. Hedge markets are third-party pm-AMM markets; Hedge Bet only lists those whose terms it can read unambiguously.</p>
     </details>

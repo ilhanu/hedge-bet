@@ -1,142 +1,224 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Wallet } from '@wallet-standard/base';
-import { DS } from './ds';
-import { usd, short } from './format';
+import { usd } from './format';
 import { Trade } from './Trade';
-import { Positions, saveLink, loadLinks } from './Positions';
-import { PaperPositions } from './PaperPositions';
-import type { Market } from './lib/plan.ts';
+import { Header } from './Header';
+import { Footer } from './Footer';
+import { WalletModal } from './WalletModal';
+import { PriceChart } from './PriceChart';
+import { PayoffChart } from './PayoffChart';
+import { PaperHistory, PaperOpen } from './PaperPositions';
+import { Holdings, PhoenixOpen, holdingsOf, saveLink, loadLinks } from './Positions';
+import { Icon, Spinner, Toaster, toast } from './ui';
+import { useFeed, useFeedLifecycle } from './market';
+import type { Executable, Market } from './lib/plan.ts';
 import type { TraderInfo } from './lib/phoenix.ts';
-import { liquidate, type PaperAccount } from './lib/paper.ts';
-import { activatePhoenix, faucet, loadMarkets, loadPaper, phx, pm, savePaper, sendIxs, usdcBalance } from './chain';
-import { connect, disconnect, watchWallets, type Connected } from './wallet';
-import { CLUSTER, COLLATERAL_SYMBOL, EXPLORER, PAPER_PERPS, SOL_FAUCET_URL } from './config';
+import { liquidate, open as openPositions, type PaperAccount } from './lib/paper.ts';
+import { activatePhoenix, faucet, feed, loadMarkets, loadPaper, phx, pm, rpc, savePaper, sendIxs, solBalance, usdcBalance } from './chain';
+import { autoConnect, connect, disconnect, lastWalletName, onAccountChange, walletError, watchWallets, type Connected } from './wallet';
+import { EXPLORER, PAPER_PERPS } from './config';
 
-const { Button, Notice } = DS;
-type Toast = { tone: 'info' | 'danger' | 'hedge'; title: string; sig?: string | null };
+type Balances = Record<string, { yes: number; no: number }>;
 
 export function App() {
+  useFeedLifecycle();
+  const f = useFeed();
+  const mark = f.mark || f.mid;
   const [wallets, setWallets] = useState<Wallet[]>([]);
-  const [picker, setPicker] = useState(false);
+  const [modal, setModal] = useState(false);
   const [conn, setConn] = useState<Connected | null>(null);
+  const [restoring, setRestoring] = useState(() => !!lastWalletName());
   const [markets, setMarkets] = useState<Market[]>([]);
   const [trader, setTrader] = useState<TraderInfo | null>(null);
   const [paper, setPaper] = useState<PaperAccount | null>(null);
-  const [usdc, setUsdc] = useState(0);
-  const [sol, setSol] = useState(0);
-  const [balances, setBalances] = useState<Record<string, { yes: number; no: number }>>({});
-  const [mid, setMid] = useState(0);
-  const [toast, setToast] = useState<Toast | null>(null);
+  const [usdc, setUsdc] = useState<number | null>(null);
+  const [sol, setSol] = useState<number | null>(null);
+  const [balances, setBalances] = useState<Balances>({});
+  const [rpcOk, setRpcOk] = useState<boolean | null>(null);
+  const [plan, setPlan] = useState<Executable | null>(null);
+  const [chartTab, setChartTab] = useState<'price' | 'payoff'>('price');
+  const [posTab, setPosTab] = useState<'open' | 'history' | 'tokens'>('open');
+  const [faucetBusy, setFaucetBusy] = useState(false);
+  const [notice, setNotice] = useState(() => localStorage.getItem('hb.notice') !== 'off');
   const [amount, setAmount] = useState('50');
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => watchWallets(setWallets), []);
   const owner = conn?.account.address;
+  const tried = useRef(false);
 
-  const refresh = useCallback(async () => {
-    const book = await phx.book().catch(() => null);
-    const m = book ? (book.bids[0].price + book.asks[0].price) / 2 : 0;
-    if (m) setMid(m);
-    let held: string[] = [];
-    if (owner) {
-      if (PAPER_PERPS) {
-        let a = loadPaper(owner);
-        if (m) { const l = liquidate(a, m); if (l !== a) { savePaper(owner, l); a = l; } }
-        setPaper(a);
-        held = a.positions.flatMap((x) => (x.hedge ? [x.hedge.market] : []));
-      } else {
-        held = Object.values(loadLinks(owner)).map((l) => l.market);
-      }
-    }
-    const ms = await loadMarkets([...new Set(held)]).catch(() => [] as Market[]);
-    setMarkets(ms);
-    if (!owner) return;
-    const [u, bal, lamports] = await Promise.all([usdcBalance(owner), pm.balances(owner, ms), pm.client.provider?.connection?.getBalance?.(new (await import('@solana/web3.js')).PublicKey(owner)).catch(() => 0) ?? 0]);
-    setUsdc(u); setBalances(bal); setSol(Number(lamports) / 1e9);
-    if (!PAPER_PERPS) setTrader(await phx.trader(owner));
+  // Wallets: discover, silently restore the last one, follow account switches inside the wallet.
+  useEffect(() => watchWallets(setWallets), []);
+  useEffect(() => {
+    const name = lastWalletName();
+    if (tried.current || !name || !wallets.some((w) => w.name === name)) return; // wait until it registers
+    tried.current = true;
+    autoConnect(wallets).then((c) => { if (c) setConn((cur) => cur ?? c); }).finally(() => setRestoring(false));
+  }, [wallets]);
+  useEffect(() => { const t = setTimeout(() => setRestoring(false), 2000); return () => clearTimeout(t); }, []);
+  useEffect(() => (conn ? onAccountChange(conn, (next) => { setConn(next); if (!next) toast({ tone: 'info', title: 'Wallet disconnected' }); }) : undefined), [conn]);
+
+  // Markets: the discovery scan is heavy, refresh every minute.
+  const held = useCallback(() => {
+    if (!owner) return [] as string[];
+    return PAPER_PERPS ? loadPaper(owner).positions.flatMap((x) => (x.hedge ? [x.hedge.market] : [])) : Object.values(loadLinks(owner)).map((l) => l.market);
   }, [owner]);
-  useEffect(() => { refresh(); const t = setInterval(refresh, 15_000); return () => clearInterval(t); }, [refresh]);
+  const refreshMarkets = useCallback(async () => {
+    try { setMarkets(await loadMarkets([...new Set(held())])); setRpcOk(true); } catch { setRpcOk(false); }
+  }, [held]);
+  useEffect(() => { refreshMarkets(); const t = setInterval(refreshMarkets, 60_000); return () => clearInterval(t); }, [refreshMarkets]);
 
-  async function pick(w: Wallet) {
-    setPicker(false);
-    try { setConn(await connect(w)); } catch (e) { setToast({ tone: 'danger', title: (e as Error).message }); }
+  // Account balances every 15s and after every action.
+  const refreshAccount = useCallback(async () => {
+    if (!owner) { setUsdc(null); setSol(null); setBalances({}); setPaper(null); setTrader(null); return; }
+    if (PAPER_PERPS) setPaper(loadPaper(owner));
+    try {
+      const [u, s, b] = await Promise.all([usdcBalance(owner), solBalance(owner), pm.balances(owner, markets)]);
+      setUsdc(u); setSol(s); setBalances(b); setRpcOk(true);
+      if (!PAPER_PERPS) setTrader(await phx.trader(owner));
+    } catch { setRpcOk(false); }
+  }, [owner, markets]);
+  useEffect(() => { refreshAccount(); const t = setInterval(refreshAccount, 15_000); return () => clearInterval(t); }, [refreshAccount]);
+  useEffect(() => { rpc.getSlot().send().then(() => setRpcOk((v) => v ?? true)).catch(() => setRpcOk(false)); }, []);
+
+  // Paper liquidations follow the live mark.
+  useEffect(() => {
+    if (!owner || !PAPER_PERPS || !mark) return;
+    const a = loadPaper(owner), l = liquidate(a, mark);
+    if (l !== a) {
+      savePaper(owner, l); setPaper(l);
+      toast({ tone: 'error', title: 'Paper position liquidated', body: 'SOL crossed your liquidation price at ' + usd(mark) + '.' });
+    }
+  }, [mark, owner]);
+
+  async function pick(w: Wallet): Promise<string | null> {
+    try {
+      const c = await connect(w);
+      if (!c) return 'The wallet returned no account.';
+      setConn(c); setModal(false);
+      toast({ tone: 'success', title: 'Connected ' + w.name });
+      return null;
+    } catch (e) { return walletError(e); }
   }
+  async function leave() {
+    if (conn) await disconnect(conn);
+    setConn(null);
+  }
+
   const done = (title: string, sig: string | null, child?: number, market?: string, outcome?: string) => {
     if (owner && child !== undefined && market && outcome) saveLink(owner, child, market, outcome as 'yes' | 'no');
-    setToast({ tone: 'hedge', title, sig }); refresh();
+    toast({ tone: 'success', title, href: sig ? EXPLORER(sig) : undefined });
+    refreshAccount(); refreshMarkets();
   };
-  const fail = (title: string) => setToast({ tone: 'danger', title });
+  const fail = (msg: string) => toast({ tone: 'error', title: /cancel|reject/i.test(msg) ? 'Cancelled' : 'Action failed', body: walletError({ message: msg }) });
 
-  async function account(kind: 'activate' | 'deposit' | 'withdraw' | 'faucet') {
+  async function getTestUsdc() {
+    if (!owner) return;
+    setFaucetBusy(true);
+    try {
+      const sig = await faucet(owner);
+      toast({ tone: 'success', title: '1,000 test USDC on its way', href: sig ? EXPLORER(sig) : undefined });
+      setTimeout(refreshAccount, 2500);
+    } catch (e) {
+      const m = (e as Error).message;
+      toast({ tone: 'error', title: 'Faucet unavailable', body: /rate|limit|wait|429|cooldown/i.test(m) ? 'The faucet gives 1,000 test USDC per wallet per hour. Try again later.' : m });
+    } finally { setFaucetBusy(false); }
+  }
+
+  async function account(kind: 'activate' | 'deposit' | 'withdraw') {
     if (!conn) return;
     setBusy(true);
     try {
       const n = Number(amount);
-      if ((kind === 'deposit' || kind === 'withdraw') && !(n > 0)) throw new Error('Enter an amount.');
-      const sig = kind === 'faucet' ? await faucet(conn.account.address)
-        : kind === 'activate' ? await activatePhoenix(conn)
+      if (kind !== 'activate' && !(n > 0)) throw new Error('Enter an amount.');
+      const sig = kind === 'activate' ? await activatePhoenix(conn)
         : await sendIxs(conn, kind === 'deposit' ? await phx.buildDeposit(conn.account.address, n) : await phx.buildWithdraw(conn.account.address, n), 400_000);
-      done(kind === 'faucet' ? 'Faucet sent 1,000 mUSDC' : kind === 'activate' ? 'Phoenix account activated' : (kind === 'deposit' ? 'Deposited ' : 'Withdrew ') + usd(n), sig);
+      done(kind === 'activate' ? 'Phoenix account activated' : (kind === 'deposit' ? 'Deposited ' : 'Withdrew ') + usd(n), sig);
     } catch (e) { fail((e as Error).message); } finally { setBusy(false); }
   }
 
+  const margin = PAPER_PERPS ? paper?.balance ?? 0 : trader?.collateral ?? 0;
+  const openCount = PAPER_PERPS ? (paper ? openPositions(paper).length : 0) : trader?.children.filter((c) => c.size !== 0).length ?? 0;
+  const tokenCount = holdingsOf(markets, balances).length;
+  const overlays = plan ? { entry: plan.perp.avgPrice, liquidation: plan.perp.liquidation, strike: plan.hedge?.strike, paysBelow: plan.perp.side === 'long' } : {};
+  const equity = paper && mark ? paper.balance + openPositions(paper).reduce((a, p) => a + p.margin + (mark - p.entry) * p.size * (p.side === 'long' ? 1 : -1), 0) : null;
+
   return (
-    <div className="app">
-      <header className="app-header">
-        <div className="app-brand"><img src="/favicon.svg" alt="" width={22} height={22} /> Hedge Bet <span className="hb-caption">{CLUSTER}</span></div>
-        <div className="app-row">
-          {mid > 0 && <span className="hb-caption">SOL {usd(mid)}</span>}
-          {conn
-            ? <Button variant="quiet" onClick={() => { disconnect(conn); setConn(null); setTrader(null); setPaper(null); }}>{short(conn.account.address)} · disconnect</Button>
-            : <Button variant="primary" onClick={() => setPicker(true)}>Connect wallet</Button>}
+    <div className="shell">
+      <a className="skip" href="#ticket">Skip to order ticket</a>
+      <Header conn={conn} onConnect={() => setModal(true)} onDisconnect={leave} balance={usdc} />
+      {PAPER_PERPS && notice && (
+        <div className="banner" role="note">
+          <Icon name="info" size={16} />
+          <span><strong>Devnet demo.</strong> Perps are paper-traded against the live Phoenix order book; hedges are real pm-AMM trades on Solana devnet with test USDC.</span>
+          <button className="ui-iconbtn" aria-label="Dismiss" onClick={() => { setNotice(false); localStorage.setItem('hb.notice', 'off'); }}><Icon name="x" size={14} /></button>
         </div>
-      </header>
-      <main className="app-main">
-        {PAPER_PERPS && (
-          <Notice tone="info" title="Devnet demo">
-            Hedges are real pm-AMM trades on Solana devnet with test mUSDC. Phoenix runs only on mainnet, so perps here are simulated from its live order book with a 10,000 USD paper balance.
-          </Notice>
-        )}
-        {picker && (
-          <div className="app-card">
-            <strong>Choose a wallet{PAPER_PERPS ? ' (switch it to devnet)' : ''}</strong>
-            {wallets.length === 0 && <p className="hb-caption">No Solana wallet found. Install Phantom, Solflare or Backpack.</p>}
-            <div className="app-row app-wrap">{wallets.map((w) => <Button key={w.name} variant="secondary" onClick={() => pick(w)}><img src={w.icon} alt="" width={18} height={18} /> {w.name}</Button>)}</div>
-          </div>
-        )}
-        {toast && (
-          <Notice tone={toast.tone} title={toast.title}>
-            {toast.sig && <a href={EXPLORER(toast.sig)} target="_blank" rel="noreferrer">View transaction</a>} <button className="app-link" onClick={() => setToast(null)}>Dismiss</button>
-          </Notice>
-        )}
-        {conn && PAPER_PERPS && paper && (
-          <div className="app-card app-row app-between app-wrap">
-            <span>Wallet <strong>{usd(usdc)}</strong> {COLLATERAL_SYMBOL} · <strong>{sol.toFixed(3)}</strong> SOL · paper balance <strong>{usd(paper.balance)}</strong></span>
-            <span className="app-row">
-              <Button variant="secondary" disabled={busy} onClick={() => account('faucet')}>Get 1,000 mUSDC</Button>
-              {sol < 0.01 && <a className="app-link" href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">Need devnet SOL for fees</a>}
-            </span>
-          </div>
-        )}
-        {conn && !PAPER_PERPS && trader && (
-          <div className="app-card app-row app-between app-wrap">
-            <span>Wallet <strong>{usd(usdc)}</strong> USDC · Phoenix <strong>{trader.registered ? usd(trader.collateral) : 'not activated'}</strong></span>
-            {!trader.registered
-              ? <Button variant="primary" disabled={busy} onClick={() => account('activate')}>Activate Phoenix account</Button>
-              : <span className="app-row">
-                  <input className="app-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="USDC amount" />
-                  <Button variant="secondary" disabled={busy} onClick={() => account('deposit')}>Deposit</Button>
-                  <Button variant="quiet" disabled={busy} onClick={() => account('withdraw')}>Withdraw</Button>
-                </span>}
-          </div>
-        )}
-        <Trade markets={markets} conn={conn} margin={PAPER_PERPS ? paper?.balance ?? 0 : trader?.collateral ?? 0} usdc={usdc} onDone={done} onError={fail} onConnect={() => setPicker(true)} />
-        {conn && PAPER_PERPS && paper && <PaperPositions conn={conn} account={paper} markets={markets} balances={balances} mid={mid} onDone={done} onError={fail} />}
-        {conn && (PAPER_PERPS || trader) && <Positions conn={conn} children={PAPER_PERPS ? [] : trader!.children} markets={markets} balances={balances} mid={mid} onDone={done} onError={fail} />}
-        <footer className="app-foot hb-caption">
-          Perps on <a href="https://phoenix.trade" target="_blank" rel="noreferrer">Phoenix</a> · hedges on <a href="https://predict-pm-amm.dev" target="_blank" rel="noreferrer">pm-AMM</a> · non-custodial: every action is a transaction you sign. Hedge markets are third-party markets resolved by their creators; Hedge Bet only lists those with clear SOL price terms.
-        </footer>
+      )}
+      <main className="main">
+        <div className="col-main">
+          <section className="card chart-card" aria-label="Chart">
+            <div className="card-head">
+              <div className="tabs" role="tablist">
+                <button role="tab" aria-selected={chartTab === 'price'} onClick={() => setChartTab('price')}>Price</button>
+                <button role="tab" aria-selected={chartTab === 'payoff'} onClick={() => setChartTab('payoff')}>Payoff at expiry</button>
+              </div>
+            </div>
+            {chartTab === 'price'
+              ? <PriceChart candles={f.candles} timeframe={f.timeframe} onTimeframe={(tf) => feed.setTimeframe(tf)} last={mark} overlays={overlays} />
+              : plan?.hedge ? <PayoffChart plan={plan} /> : <div className="chart-empty">{plan ? 'Turn the hedge on and pick a market to compare outcomes with and without it.' : 'Set up a trade in the ticket to see its payoff.'}</div>}
+          </section>
+
+          <section className="card pos-card" aria-label="Your positions">
+            <div className="card-head">
+              <div className="tabs" role="tablist">
+                <button role="tab" aria-selected={posTab === 'open'} onClick={() => setPosTab('open')}>Positions{openCount ? <span className="count">{openCount}</span> : null}</button>
+                {PAPER_PERPS && <button role="tab" aria-selected={posTab === 'history'} onClick={() => setPosTab('history')}>History</button>}
+                <button role="tab" aria-selected={posTab === 'tokens'} onClick={() => setPosTab('tokens')}>Hedge tokens{tokenCount ? <span className="count">{tokenCount}</span> : null}</button>
+              </div>
+              {conn && PAPER_PERPS && equity !== null && <span className="hb-caption">Paper equity <b className="num">{usd(equity)}</b></span>}
+            </div>
+            {!conn ? (
+              <div className="empty">
+                <strong>{restoring ? 'Restoring your wallet…' : 'Connect a wallet to see your positions'}</strong>
+                {!restoring && <button className="btn btn-primary" onClick={() => setModal(true)}><Icon name="wallet" size={16} /> Connect wallet</button>}
+              </div>
+            ) : posTab === 'open' ? (
+              PAPER_PERPS ? (paper && <PaperOpen conn={conn} account={paper} markets={markets} balances={balances} mark={mark} onDone={done} onError={fail} />)
+                : <PhoenixOpen conn={conn} children={trader?.children ?? []} markets={markets} balances={balances} mark={mark} onDone={done} onError={fail} />
+            ) : posTab === 'history' && paper ? <PaperHistory account={paper} />
+              : <Holdings conn={conn} markets={markets} balances={balances} onDone={done} onError={fail} />}
+          </section>
+        </div>
+
+        <aside className="col-side" id="ticket">
+          {conn && (
+            <section className="card acct-card" aria-label="Account">
+              {PAPER_PERPS ? (
+                <>
+                  <div className="stat"><span>Paper margin</span><b className="num">{paper ? usd(paper.balance) : '—'}</b></div>
+                  <div className="stat"><span>Wallet USDC <small className="tag-devnet">devnet</small></span><b className="num">{usdc === null ? <Spinner /> : usd(usdc)}</b></div>
+                  <button className="btn btn-sm btn-ghost acct-faucet" onClick={getTestUsdc} disabled={faucetBusy}>{faucetBusy ? <Spinner /> : <Icon name="drop" size={14} />} Get 1,000 test USDC</button>
+                </>
+              ) : trader && (
+                <>
+                  <div className="stat"><span>Wallet USDC</span><b className="num">{usdc === null ? '—' : usd(usdc)}</b></div>
+                  <div className="stat"><span>Phoenix margin</span><b className="num">{trader.registered ? usd(trader.collateral) : 'Not activated'}</b></div>
+                  {!trader.registered
+                    ? <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => account('activate')}>Activate Phoenix account</button>
+                    : <div className="acct-move">
+                        <div className="money is-sm"><span aria-hidden="true">$</span><input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="USDC amount" /></div>
+                        <button className="btn btn-sm" disabled={busy} onClick={() => account('deposit')}>Deposit</button>
+                        <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => account('withdraw')}>Withdraw</button>
+                      </div>}
+                </>
+              )}
+            </section>
+          )}
+          <Trade markets={markets} conn={conn} margin={margin} usdc={usdc ?? 0} sol={sol} onDone={done} onError={fail} onConnect={() => setModal(true)}
+            onFaucet={getTestUsdc} faucetBusy={faucetBusy} onPlan={setPlan} />
+        </aside>
       </main>
+      <Footer rpcOk={rpcOk} />
+      <WalletModal open={modal} wallets={wallets} onClose={() => setModal(false)} onPick={pick} />
+      <Toaster />
     </div>
   );
 }

@@ -40,6 +40,12 @@ export function walkBook(book: Book, side: Side, size: number, takerFee: number,
   return { side, size, avgPrice, worstPrice: worst, priceLimit, notional: cost, fee: cost * takerFee };
 }
 
+/** USD notional -> SOL perp size, floored to Phoenix base lots (0.01 SOL). The app is priced in USD; the venue trades SOL. */
+export function sizeFromUsd(usd: number, price: number, lot = 0.01): number {
+  if (!(usd > 0) || !(price > 0)) return 0;
+  return Math.round(Math.floor(usd / price / lot + 1e-9) * lot * 100) / 100;
+}
+
 /** Which outcome token hedges a perp side, given the market strike. Null if the strike is not adverse. */
 export function hedgeOutcome(side: Side, entry: number, strike: number, kind: Kind = 'below'): Outcome | null {
   if (side === 'long' ? !(strike < entry) : !(strike > entry)) return null;

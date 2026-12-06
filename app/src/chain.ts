@@ -9,6 +9,7 @@ import { buildMessage, computeBudget, MAX_TX_BYTES } from './lib/tx.ts';
 import { openInstructions, type Executable } from './lib/plan.ts';
 import { discoverMarkets, parseTerms, type Market } from './lib/discover.ts';
 import { createFallbackFetch, createFallbackRpc } from './lib/rpc.ts';
+import { createFeed } from './lib/feed.ts';
 import { emptyAccount, openPaper, type PaperAccount } from './lib/paper.ts';
 import { COLLATERAL_MINT, FAUCET_URL, PAPER_PERPS, PHOENIX_RPC_URL, PRIORITY_MICROLAMPORTS, RPC_URLS } from './config';
 import { signTransaction, type Connected } from './wallet';
@@ -18,7 +19,11 @@ export const SWAP_CU = 1_400_000;
 
 export const rpc = createFallbackRpc(RPC_URLS);
 export const connection = new web3.Connection(RPC_URLS[0], { commitment: 'confirmed', fetch: createFallbackFetch(RPC_URLS) as any });
-export const phx = createPhoenix({ rpcUrl: PHOENIX_RPC_URL });
+/** Live Phoenix SOL book, mark and candles over WebSocket. Started by the app. */
+export const feed = createFeed({ symbol: 'SOL' });
+const venue = createPhoenix({ rpcUrl: PHOENIX_RPC_URL });
+/** Phoenix client whose book() is the live WebSocket book when fresh, REST otherwise. */
+export const phx = { ...venue, book: async () => feed.freshBook() ?? venue.book() };
 export const pm = createPmAmm({ sdk, web3, spl, connection, collateralMint: COLLATERAL_MINT });
 
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
@@ -36,6 +41,10 @@ export async function usdcBalance(owner: string): Promise<number> {
     const r = await rpc.getTokenAccountBalance(pm.usdcAta(owner)).send();
     return Number(r.value.amount) / 1e6;
   } catch { return 0; }
+}
+
+export async function solBalance(owner: string): Promise<number> {
+  try { return Number((await rpc.getBalance(owner as any, { commitment: 'confirmed' }).send()).value) / 1e9; } catch { return 0; }
 }
 
 /** Human-readable reason from simulation logs. */

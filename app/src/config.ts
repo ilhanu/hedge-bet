@@ -25,3 +25,7 @@ export const FAUCET_URL = 'https://pm-amm-devnet.vercel.app';
 export const SOL_FAUCET_URL = 'https://faucet.solana.com';
 export const PRIORITY_MICROLAMPORTS = Number(env.VITE_PRIORITY_MICROLAMPORTS || (CLUSTER === 'devnet' ? 0 : 20_000));
 export const EXPLORER = (sig: string) => 'https://solscan.io/tx/' + sig + (CLUSTER === 'devnet' ? '?cluster=devnet' : '');
+export const EXPLORER_ADDR = (a: string) => 'https://solscan.io/account/' + a + (CLUSTER === 'devnet' ? '?cluster=devnet' : '');
+export const PM_AMM_URL = 'https://predict-pm-amm.dev';
+export const PHOENIX_URL = 'https://phoenix.trade';
+export const BUILD = (env.VITE_BUILD || 'dev') as string;

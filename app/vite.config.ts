@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { execSync } from 'node:child_process';
 import { createRpcProxy, upstreamsFromEnv } from './src/lib/rpcproxy.ts';
 
 const ds = fileURLToPath(new URL('../design-system/', import.meta.url));
@@ -60,10 +61,12 @@ function rpcProxyDev() {
   };
 }
 
+const build = (process.env.VERCEL_GIT_COMMIT_SHA || (() => { try { return execSync('git rev-parse HEAD').toString(); } catch { return 'dev'; } })()).trim().slice(0, 7);
+
 export default defineConfig({
   plugins: [designTokens(), localFonts(), rpcProxyDev(), react()],
   // pm-AMM SDK (Anchor/web3.js) expects a couple of Node globals.
-  define: { 'process.env': {}, global: 'globalThis' },
+  define: { 'process.env': {}, global: 'globalThis', 'import.meta.env.VITE_BUILD': JSON.stringify(build) },
   server: { fs: { allow: ['..'] } },
   build: { target: 'es2022', sourcemap: false, assetsInlineLimit: 0 },
 });

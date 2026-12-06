@@ -1,25 +1,25 @@
+// Paper perps (devnet). Closing sells the linked hedge first (a real devnet tx), then books the perp
+// exit at the live Phoenix price.
 import { useState } from 'react';
-import { DS } from './ds';
-import { usd, fmt, signedFmt } from './format';
+import { usd, signedUsd, price, until, pct, dateTime } from './format';
 import { closePaper, open, unrealized, type PaperAccount, type PaperPosition } from './lib/paper.ts';
 import type { Market } from './lib/plan.ts';
 import { loadPaper, phx, pm, savePaper, sendIxs, SWAP_CU } from './chain';
-import { COLLATERAL_SYMBOL } from './config';
+import { paysLabel } from './Trade';
+import { Spinner } from './ui';
 import type { Connected } from './wallet';
 
-const { Button, Badge } = DS;
 const SLIPPAGE_BPS = 100;
+type Balances = Record<string, { yes: number; no: number }>;
 
-/** Simulated perps (devnet). Closing sells the linked hedge first (real devnet tx), then books the perp exit. */
-export function PaperPositions({ conn, account, markets, balances, mid, onDone, onError }: {
-  conn: Connected; account: PaperAccount; markets: Market[]; balances: Record<string, { yes: number; no: number }>; mid: number;
+export function PaperOpen({ conn, account, markets, balances, mark, onDone, onError }: {
+  conn: Connected; account: PaperAccount; markets: Market[]; balances: Balances; mark: number;
   onDone: (msg: string, sig: string | null) => void; onError: (msg: string) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const owner = conn.account.address;
   const now = Date.now() / 1000;
-  const live = open(account);
-  const closed = account.positions.filter((x) => x.closedAt !== undefined).slice(-5).reverse();
+  const live = open(account).slice().reverse();
 
   async function close(p: PaperPosition) {
     setBusy(p.id);
@@ -36,35 +36,60 @@ export function PaperPositions({ conn, account, markets, balances, mid, onDone, 
       if (!next) throw new Error('Not enough Phoenix liquidity to close right now.' + (sig ? ' The hedge was already sold.' : ''));
       savePaper(owner, next);
       const done = next.positions.find((x) => x.id === p.id)!;
-      onDone('Closed simulated ' + p.side + ' ' + fmt(p.size) + ' SOL at ' + usd(done.exit!) + ' (' + signedFmt(done.pnl!) + ')' + (sig ? ' and sold the hedge' : ''), sig);
+      onDone('Closed ' + p.side + ' ' + usd(p.size * p.entry) + ' at ' + price(done.exit!) + ' · ' + signedUsd(done.pnl!) + (sig ? ', hedge sold' : ''), sig);
     } catch (e) { onError((e as Error).message); } finally { setBusy(null); }
   }
 
+  if (!live.length) return <Empty title="No open positions" body="Open a trade from the ticket. It shows up here with live PnL." />;
   return (
-    <section className="app-col">
-      <h2 className="app-h2">Simulated perps <span className="hb-caption">paper balance {usd(account.balance)}</span></h2>
-      {live.length === 0 && <p className="hb-caption">No open positions.</p>}
+    <div className="ptable" role="table" aria-label="Open positions">
+      <div className="prow phead" role="row">
+        <span role="columnheader">Market</span><span role="columnheader">Size</span><span role="columnheader">Entry · Mark</span>
+        <span role="columnheader">Liq. price</span><span role="columnheader">PnL</span><span role="columnheader">Hedge</span><span role="columnheader" className="r">Action</span>
+      </div>
       {live.map((p) => {
-        const pnl = mid ? unrealized(p, mid) : 0;
-        const m = p.hedge && markets.find((x) => x.address === p.hedge!.market);
+        const pnl = mark ? unrealized(p, mark) : 0;
+        const m = p.hedge ? markets.find((x) => x.address === p.hedge!.market) : undefined;
+        const held = m && p.hedge ? balances[m.address]?.[p.hedge.outcome] ?? 0 : 0;
+        const value = m && held && !m.resolved && m.endTs > now ? pm.quoteSell(m, p.hedge!.outcome, held) / 1e6 : null;
+        const strike = m?.terms?.strike;
         return (
-          <div className="app-card" key={p.id}>
-            <div className="app-row app-between app-wrap">
-              <strong>{p.side.toUpperCase()} {fmt(p.size)} SOL</strong>
-              <Badge tone={(pnl >= 0 ? 'hedge' : 'danger') as any}>{signedFmt(pnl)} USD</Badge>
-            </div>
-            <div className="hb-caption">Entry {usd(p.entry)} · mark {usd(mid)} · margin {usd(p.margin)} · liquidation ≈ {usd(p.liquidation)}</div>
-            {p.hedge && <div className="hb-caption">Hedge: {fmt(p.hedge.tokens)} {p.hedge.outcome.toUpperCase()} on “{p.hedge.name}” for {usd(p.hedge.premium)} {COLLATERAL_SYMBOL}</div>}
-            <Button variant="secondary" disabled={!!busy} onClick={() => close(p)}>{busy === p.id ? 'Closing…' : m && !m.resolved && m.endTs > now ? 'Close perp + sell hedge' : 'Close perp'}</Button>
+          <div className="prow" role="row" key={p.id}>
+            <span role="cell" data-label="Market"><span className={'side-tag is-' + p.side}>{p.side === 'long' ? 'Long' : 'Short'}</span> SOL-PERP <small>{Math.round((p.size * p.entry) / p.margin)}x</small></span>
+            <span role="cell" data-label="Size">{usd(p.size * p.entry)}<small>margin {usd(p.margin)}</small></span>
+            <span role="cell" data-label="Entry · Mark">{price(p.entry)}<small>{price(mark)}</small></span>
+            <span role="cell" data-label="Liq. price" className="is-liq">{price(p.liquidation)}</span>
+            <span role="cell" data-label="PnL" className={pnl >= 0 ? 'is-up' : 'is-down'}>{signedUsd(pnl)}<small>{pct(pnl / p.margin, 1)}</small></span>
+            <span role="cell" data-label="Hedge">{p.hedge ? <>{usd(p.hedge.tokens)} if {strike ? paysLabel(p.side, strike) : p.hedge.outcome.toUpperCase()}<small>{m ? (m.resolved ? 'resolved' : until(m.endTs)) : ''}{value !== null ? ' · worth ' + usd(value) : ''}</small></> : <span className="hb-caption">None</span>}</span>
+            <span role="cell" className="r">
+              <button className="btn btn-sm" disabled={!!busy} onClick={() => close(p)}>{busy === p.id ? <><Spinner /> Closing</> : value !== null ? 'Close + sell hedge' : 'Close'}</button>
+            </span>
           </div>
         );
       })}
-      {closed.length > 0 && (
-        <div className="app-card">
-          <strong>Recently closed</strong>
-          {closed.map((p) => <div className="hb-caption" key={p.id}>{p.side} {fmt(p.size)} SOL · {usd(p.entry)} → {usd(p.exit ?? 0)} · {p.liquidated ? 'liquidated' : signedFmt(p.pnl ?? 0)}</div>)}
-        </div>
-      )}
-    </section>
+    </div>
   );
+}
+
+export function PaperHistory({ account }: { account: PaperAccount }) {
+  const closed = account.positions.filter((x) => x.closedAt !== undefined).slice(-25).reverse();
+  if (!closed.length) return <Empty title="No closed trades yet" body="Closed and liquidated paper positions are listed here." />;
+  return (
+    <div className="ptable is-hist" role="table" aria-label="Trade history">
+      <div className="prow phead" role="row"><span>Market</span><span>Size</span><span>Entry → Exit</span><span>Result</span><span>Closed</span></div>
+      {closed.map((p) => (
+        <div className="prow" role="row" key={p.id}>
+          <span data-label="Market"><span className={'side-tag is-' + p.side}>{p.side === 'long' ? 'Long' : 'Short'}</span> SOL-PERP</span>
+          <span data-label="Size">{usd(p.size * p.entry)}</span>
+          <span data-label="Entry → Exit">{price(p.entry)} → {price(p.exit ?? 0)}</span>
+          <span data-label="Result" className={p.liquidated ? 'is-down' : (p.pnl ?? 0) >= 0 ? 'is-up' : 'is-down'}>{p.liquidated ? 'Liquidated' : signedUsd(p.pnl ?? 0)}</span>
+          <span data-label="Closed" className="hb-caption">{dateTime((p.closedAt ?? 0) / 1000)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Empty({ title, body }: { title: string; body?: string }) {
+  return <div className="empty"><strong>{title}</strong>{body && <span>{body}</span>}</div>;
 }

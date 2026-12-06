@@ -1,0 +1,72 @@
+import { useCallback, useState } from 'react';
+import { Avatar, Icon, StatusDot, useCopy, useDismiss } from './ui';
+import { pct, price, short, usd } from './format';
+import { useDayStats, useFeed, useTickDirection } from './market';
+import { CLUSTER, EXPLORER_ADDR } from './config';
+import type { Connected } from './wallet';
+
+export function Header({ conn, onConnect, onDisconnect, balance }: { conn: Connected | null; onConnect: () => void; onDisconnect: () => void; balance: number | null }) {
+  const f = useFeed();
+  const stats = useDayStats();
+  const last = f.mark || f.mid;
+  const dir = useTickDirection(last);
+  const change = stats && last ? (last - stats.open) / stats.open : null;
+  const spread = f.book ? f.book.asks[0].price - f.book.bids[0].price : null;
+  return (
+    <header className="hdr">
+      <div className="hdr-in">
+        <a className="brand" href="/" aria-label="Hedge Bet home">
+          <img src="/favicon.svg" alt="" width={26} height={26} />
+          <span>Hedge Bet</span>
+        </a>
+        <div className="tick" aria-label="SOL-PERP market">
+          <span className="tick-sym"><span className="tick-coin" aria-hidden="true">◎</span>SOL-PERP</span>
+          <span className={'tick-px' + (dir ? ' flash-' + dir : '')} aria-live="off">{price(last)}</span>
+          <span className="tick-stats">
+            <span><small>24h</small><b className={change == null ? '' : change >= 0 ? 'is-up' : 'is-down'}>{change == null ? '—' : pct(change)}</b></span>
+            <span className="hide-sm"><small>24h range</small><b>{stats ? price(stats.low) + ' – ' + price(stats.high) : '—'}</b></span>
+            <span className="hide-md"><small>Spread</small><b>{spread == null ? '—' : usd(spread, 2)}</b></span>
+            <span className="hide-sm"><small>Feed</small><StatusDot status={f.status} /></span>
+          </span>
+        </div>
+        <div className="hdr-right">
+          <span className="net-pill" title={CLUSTER === 'devnet' ? 'Hedges settle on Solana devnet; perps are paper-traded' : 'Solana mainnet'}><i aria-hidden="true" />{CLUSTER === 'devnet' ? 'Devnet' : 'Mainnet'}</span>
+          {conn ? <AccountMenu conn={conn} onDisconnect={onDisconnect} balance={balance} /> : (
+            <button className="btn btn-primary" onClick={onConnect}><Icon name="wallet" size={16} /> Connect wallet</button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function AccountMenu({ conn, onDisconnect, balance }: { conn: Connected; onDisconnect: () => void; balance: number | null }) {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const ref = useDismiss<HTMLDivElement>(open, close);
+  const [copied, copy] = useCopy();
+  const addr = conn.account.address;
+  return (
+    <div className="acct" ref={ref}>
+      <button className="acct-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <Avatar seed={addr} />
+        <span className="acct-addr">{short(addr)}</span>
+        <Icon name="chevron" size={14} className={open ? 'rot' : ''} />
+      </button>
+      {open && (
+        <div className="acct-menu" role="menu">
+          <div className="acct-top">
+            <Avatar seed={addr} size={36} />
+            <div>
+              <strong>{short(addr)}</strong>
+              <span className="hb-caption"><img src={conn.wallet.icon} alt="" width={12} height={12} /> {conn.wallet.name}{balance != null ? ' · ' + usd(balance) + ' USDC' : ''}</span>
+            </div>
+          </div>
+          <button role="menuitem" onClick={() => copy(addr)}><Icon name={copied ? 'check' : 'copy'} /> {copied ? 'Copied' : 'Copy address'}</button>
+          <a role="menuitem" href={EXPLORER_ADDR(addr)} target="_blank" rel="noreferrer" onClick={close}><Icon name="external" /> View on Solscan</a>
+          <button role="menuitem" className="is-danger" onClick={() => { close(); onDisconnect(); }}><Icon name="logout" /> Disconnect</button>
+        </div>
+      )}
+    </div>
+  );
+}

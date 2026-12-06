@@ -21,7 +21,9 @@ app/                 Vite + React static app
   src/lib/phoenix.ts Phoenix (Rise SDK): isolated subaccount per position, IOC open/close, deposit, onboarding
   src/lib/pmamm.ts   pm-AMM (SDK injected): markets, exact quotes, swap/claim instructions
   src/lib/tx.ts      compute budget, v0 message, size check
-  src/chain.ts       simulate -> sign (Wallet Standard) -> send -> confirm
+  src/lib/feed.ts    live Phoenix WebSocket feed: L2 book, mark price, candles (reconnect + REST history)
+  src/lib/paper.ts   devnet paper perps at live Phoenix prices
+  src/chain.ts       simulate -> sign (Wallet Standard) -> send -> confirm; phx.book() prefers the live WS book
   public/markets.json reviewed market catalog (checked against chain at load)
 ops/                 operator scripts: create/seed, list, resolve markets
 test/                unit tests; test/fork = Surfpool mainnet-fork end-to-end
@@ -66,9 +68,20 @@ those are compiled into the public bundle.
 
 Local dev: `ORBITFLARE_RPC_URL=… HELIUS_RPC_URL=… npm run dev` serves the same `/api/rpc` from the Vite dev server.
 
+## Live prices
+
+`wss://perp-api.phoenix.trade/v1/ws` streams the SOL L2 book, mark price and candles (`l2Book`, `markPrice`,
+`candles` subscriptions). The header ticker, the candle chart and the order ticket all follow it; plans are re-quoted
+from the live book every 2.5 s and once more before signing. History comes from `GET /v1/candles/SOL`. If the socket
+drops, the client reconnects with backoff and quotes fall back to the REST book.
+
+Everything in the UI is priced in USD: the position size is a USD notional, converted to SOL perp lots (0.01 SOL)
+at the live price.
+
 ## User flow
 
-1. Connect any Wallet Standard wallet (Phantom, Solflare, Backpack, …).
+1. Connect any Wallet Standard wallet (Phantom, Solflare, Backpack, …). The last wallet reconnects silently on reload.
+   On devnet, top up test USDC from the account card (pm-AMM faucet, 1,000 per hour).
 2. **Activate Phoenix account** once. Phoenix co-signs onboarding through its API.
 3. **Deposit** USDC to Phoenix for perp margin. The hedge premium is paid from wallet USDC.
 4. Pick side, size, leverage and hedge %. The app chooses the nearest-expiry market whose strike protects
