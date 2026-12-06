@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { createRpcProxy, upstreamsFromEnv } from './src/lib/rpcproxy.ts';
 
 const ds = fileURLToPath(new URL('../design-system/', import.meta.url));
 
@@ -39,8 +40,28 @@ function localFonts(): Plugin {
   };
 }
 
+/** Dev server: same /api/rpc proxy as production, keys from the shell env (never bundled). */
+function rpcProxyDev() {
+  return {
+    name: 'hb-rpc-proxy-dev',
+    configureServer(server: any) {
+      const ups = upstreamsFromEnv(process.env as Record<string, string | undefined>);
+      if (!ups.length) return;
+      const proxy = createRpcProxy({ upstreams: ups });
+      server.middlewares.use('/api/rpc', (req: any, res: any) => {
+        let body = '';
+        req.on('data', (c: any) => { body += c; });
+        req.on('end', async () => {
+          const { status, text } = await proxy(req.method, body, req.socket.remoteAddress ?? 'dev');
+          res.statusCode = status; res.setHeader('content-type', 'application/json'); res.end(text);
+        });
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [designTokens(), localFonts(), react()],
+  plugins: [designTokens(), localFonts(), rpcProxyDev(), react()],
   // pm-AMM SDK (Anchor/web3.js) expects a couple of Node globals.
   define: { 'process.env': {}, global: 'globalThis' },
   server: { fs: { allow: ['..'] } },

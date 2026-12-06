@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRpcProxy, createLimiter, refuse, upstreamsFromEnv, PM_AMM_PROGRAM } from '../app/src/lib/rpcproxy.ts';
+
+const ok = (result) => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 });
+const call = (method, params = []) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
+
+test('proxy refuses methods and scans the app does not need', () => {
+  assert.equal(refuse({ method: 'getSlot' }), null);
+  assert.match(refuse({ method: 'requestAirdrop' }), /not allowed/);
+  assert.match(refuse({ method: 'getProgramAccounts', params: ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', {}] }), /only for pm-AMM/);
+  assert.match(refuse({ method: 'getProgramAccounts', params: [PM_AMM_PROGRAM, { filters: [{ dataSize: 443 }] }] }), /memcmp/);
+  assert.equal(refuse({ method: 'getProgramAccounts', params: [PM_AMM_PROGRAM, { filters: [{ dataSize: 443 }, { memcmp: { offset: 48, bytes: 'x' } }] }] }), null);
+});
+
+test('proxy falls back to the second upstream when the first rejects the key, keys never echoed', async () => {
+  const seen = [];
+  const fetch = async (url) => { seen.push(url); return url.includes('primary') ? new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32402, message: 'invalid API key' } }), { status: 403 }) : ok(42); };
+  const h = createRpcProxy({ upstreams: ['https://primary?api_key=SECRET1', 'https://backup?api-key=SECRET2'], fetch });
+  const r = await h('POST', call('getSlot'), 'ip1');
+  assert.equal(r.status, 200);
+  assert.equal(JSON.parse(r.text).result, 42);
+  assert.deepEqual(seen.map((u) => u.split('?')[0]), ['https://primary', 'https://backup']);
+  assert.ok(!r.text.includes('SECRET'));
+  const denied = await h('POST', call('requestAirdrop', ['x', 1]), 'ip1');
+  assert.equal(denied.status, 403);
+});
+
+test('proxy rate limits per client and rejects junk', async () => {
+  const h = createRpcProxy({ upstreams: ['https://a'], fetch: async () => ok(1), limiter: createLimiter(2, 10_000) });
+  assert.equal((await h('POST', call('getSlot'), 'ip')).status, 200);
+  assert.equal((await h('POST', call('getSlot'), 'ip')).status, 200);
+  assert.equal((await h('POST', call('getSlot'), 'ip')).status, 429);
+  assert.equal((await h('POST', call('getSlot'), 'other')).status, 200);
+  assert.equal((await h('GET', '', 'z')).status, 405);
+  assert.equal((await h('POST', '{bad', 'z')).status, 400);
+});
+
+test('upstreams from env keep order: OrbitFlare then Helius', () => {
+  assert.deepEqual(upstreamsFromEnv({ ORBITFLARE_RPC_URL: 'a', HELIUS_RPC_URL: 'b' }), ['a', 'b']);
+  assert.deepEqual(upstreamsFromEnv({ RPC_UPSTREAMS: 'x, y' }), ['x', 'y']);
+});

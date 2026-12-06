@@ -48,10 +48,23 @@ npm run build                # static site in app/dist
 
 | env | meaning |
 |---|---|
-| `VITE_RPC_URL` | mainnet RPC used by the browser (public, so use a key restricted to your domain) |
-| `VITE_MARKET_AUTHORITY` | only catalog markets created by this authority are shown |
-| `VITE_CATALOG_URL` | catalog location, default `/markets.json` |
 | `VITE_PRIORITY_MICROLAMPORTS` | priority fee, default 20,000 |
+
+## Deploy (Vercel)
+
+Root Directory `app`, preset Vite (keep "include files outside the Root Directory" on: the build reads `design-system/`).
+
+Environment variables. RPC keys are **server-side only**: the browser calls `/api/rpc` (`app/api/rpc.ts`), which
+forwards an allowlist of JSON-RPC methods to the providers in order and falls back on failure. Never put a key in a `VITE_` variable;
+those are compiled into the public bundle.
+
+| variable | where | meaning |
+|---|---|---|
+| `ORBITFLARE_RPC_URL` | server | primary RPC, e.g. `https://devnet.rpc.orbitflare.com/?api_key=<license key>` |
+| `HELIUS_RPC_URL` | server | fallback RPC, e.g. `https://devnet.helius-rpc.com/?api-key=<key>` |
+| `VITE_CLUSTER` | client | `devnet` (default: real pm-AMM hedges, simulated perps) or `mainnet` |
+
+Local dev: `ORBITFLARE_RPC_URL=… HELIUS_RPC_URL=… npm run dev` serves the same `/api/rpc` from the Vite dev server.
 
 ## User flow
 
