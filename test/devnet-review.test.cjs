@@ -323,6 +323,13 @@ test('private test-pool buy review preserves gross instruction input and reconci
   await assert.rejects(quoteDevnetBuy(rpc,testScope,testBuy,()=>now),reason('unreviewed-market'));
   assert.deepEqual(calls,['genesis','snapshot','genesis','snapshot','simulate']);
 });
+test('test-pool review accepts the 1s blockTime vs Clock drift seen on devnet',async()=>{
+  for(const drift of [-1,1]) {
+    const {rpc}=await fixture({testOnly:true,postCash:1_010_000,market:{startTs:new BN(start-100+drift)}});
+    const r=await reviewDevnetTestSwap(rpc,testScope,testBuy,()=>now);
+    assert.equal(r.status,'unsigned-devnet-test-only-swap-review');
+  }
+});
 test('early sale requires full current YES on the original test pool, an open window and exact simulation deltas',async()=>{
   const o={testOnly:true,yes:token(ym,w,1_950_000),no:token(nm,w),postYes:0,
     postCash:2_970_200,postVault:4_020_000,postDao:9_800};
@@ -345,7 +352,8 @@ test('test review refuses false provision scope, changed market layout, missing 
   await assert.rejects(reviewDevnetTestSwap(f.rpc,{...testScope,listed:true},testBuy,()=>now),reason('unverified-test-provision'));
   assert.deepEqual(f.calls,[]);
   for(const [changes,scope,error] of [
-    [{market:{startTs:new BN(start-99)}},testScope,'market-account-mismatch'],
+    [{market:{startTs:new BN(start-94)}},testScope,'market-account-mismatch'],
+    [{market:{startTs:new BN(start-106)}},testScope,'market-account-mismatch'],
     [{},{...testScope,provisionSlot:slot+1},'regressed-rpc-slot'],
     [{postCash:1_011_000},testScope,'simulation-deltas-mismatch'],
     [{yes:token(ym,w,1)},testScope,'unexpected-test-holdings'],

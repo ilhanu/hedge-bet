@@ -96,6 +96,16 @@ function mint(address,a,authority) {
     if (!m.isInitialized || m.decimals !== 6 || (authority && !m.mintAuthority?.equals(authority))) throw Error();
   } catch { throw new ReviewRefused('mint-mismatch'); }
 }
+// A test provision records the finalized tx blockTime, but the program stamps
+// Market.start_ts from the Clock sysvar while executing; on devnet they were
+// observed 1s apart. The market stays pinned by PDA, authority, name, mints and
+// endTs. Reviewed SOL catalog terms still require the exact on-chain value.
+const TEST_START_TOLERANCE_S = 5;
+function startMatches(onChain, terms) {
+  if (!terms.testOnly) return onChain.toString() === String(terms.startTs);
+  const drift = Number(onChain.toString()) - terms.startTs;
+  return Number.isSafeInteger(drift) && Math.abs(drift) <= TEST_START_TOLERANCE_S;
+}
 function confirmedSlot(context, floor = 0) {
   requireThat(uint(context?.slot) && context.slot >= floor,'regressed-rpc-slot');
   return context.slot;
@@ -127,7 +137,7 @@ async function snapshot(rpc, terms, s, floor, clock) {
   requireThat(deriveMarketPda(PROGRAM,BigInt(m.marketId.toString())).equals(s.market) && m.group.equals(PublicKey.default) &&
     m.collateralMint.equals(CASH) && m.authority.equals(s.creator) && m.vault.equals(s.vault) &&
     m.yesMint.equals(s.yesMint) && m.noMint.equals(s.noMint) && decodeName(m.name) === terms.name &&
-    m.startTs.toString() === String(terms.startTs) && m.endTs.toString() === String(terms.endTs),'market-account-mismatch');
+    startMatches(m.startTs,terms) && m.endTs.toString() === String(terms.endTs),'market-account-mismatch');
   requireThat(!m.resolved && m.winningSide === 0 && !m.lZero.isZero() && !m.reserveYes.isZero() &&
     !m.reserveNo.isZero() && BigInt(m.lastAccrualTs.toString()) <= BigInt(chainTs),'market-not-open');
   mint(CASH,cm); mint(s.yesMint,ym,s.market); mint(s.noMint,nm,s.market);
