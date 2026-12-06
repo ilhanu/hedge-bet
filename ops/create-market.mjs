@@ -4,8 +4,8 @@
 //
 // Without --send everything is simulated against RPC_URL and nothing is signed or sent.
 // The market authority is the operator keypair (OPERATOR_KEYPAIR, default ~/.config/solana/id.json);
-// it must hold SOL for rent/fees and USDC for the liquidity. The 0.5% creator fee on every swap
-// goes to the authority's USDC account.
+// it must hold SOL for rent/fees and USDC for the liquidity. The creator's share of the 2% swap fee
+// goes to the authority's USDC account (which must exist).
 import { args, operator, pm, run, toKit, web3, readCatalog, writeCatalog, RPC_URL } from './lib.mjs';
 
 const a = args();

@@ -1,67 +1,88 @@
-# Hedge Bet — Solana hackathon brief
+# Hedge Bet
 
-Brand asset: [official Hedge Bet icon](assets/hedge-bet-icon.jpg), preserved as the original JPEG for reuse.
+Trade SOL perps on [Phoenix](https://phoenix.trade) with built-in downside protection from a
+[pm-AMM](https://predict-pm-amm.dev) outcome market, in **one atomic Solana transaction**.
 
-Research checked December 3, 2026. Confirmed event: the Solana Foundation’s [Perps and Prediction Markets hackathon](https://hackathons.solana.com/hackathons/perps-and-prediction-markets). Hedge Bet pairs paper positions on a real Phoenix perp market with a price-event hedge on PREDICT pm-AMM devnet. Backend only: the lab can simulate paper fills and quote devnet markets. A persisted devnet signer has passed a message-signing check, but no swap or claim has been submitted. For the current handoff and development gates, start with [AGENTS.md](AGENTS.md).
+- **Long** SOL perp + **YES** on "SOL below $K at T" (K under entry)
+- **Short** SOL perp + **NO** on "SOL below $K at T" (K over entry)
 
-## Submission
+The hedge pays 1 USDC per token if SOL finishes past the strike at expiry, offsetting the perp loss.
+Either both legs execute or neither does: the Phoenix order is an IOC whose minimum fill is the full
+size, and the pm-AMM swap carries a minimum output. If either check fails, the whole transaction reverts.
 
-- **Deadline:** Tuesday, December 8, 2026, 4:00 p.m. ET / **22:00 Amsterdam time**. Judging runs through December 15.
-- Register, then submit one project per team. Include at least one link (repository, live demo, or video), invite teammates in the form, and make any edits before the deadline.
-- Judges score work built during the hackathon. If extending existing work, state what changed; disclose reused open-source components.
-- Main-track judges look for a real user and problem, a working end-to-end demo, a reason to build on Solana, and quality of execution. Total main-track prize pool: $50,000.
-- [Official rules and submission](https://hackathons.solana.com/hackathons/perps-and-prediction-markets#rules) · [Launch announcement](https://x.com/solana/status/2127781103926952198)
+## Architecture
 
-## Sponsor offers and optional bounty
+No backend, no database, no custody. Everything runs in the browser and every action is a transaction the user signs.
 
-- **OrbitFlare:** Developer RPC for seven days. The event page says to sign up and open a ticket in the [OrbitFlare Discord](https://discord.gg/orbitflare) with the account email and hackathon name. [RPC quickstart](https://docs.orbitflare.com/quickstart.md) · [Skill](https://docs.orbitflare.com/agents/skills) · [MCP](https://docs.orbitflare.com/agents/mcp)
-- **Helius:** Developer RPC for one month. The event page says to sign up and message [@bradyowen](https://t.me/bradyowen) with the account email to request access. [Quickstart](https://www.helius.dev/docs/quickstart) · [Build skill](https://www.helius.dev/docs/agents/skills/build) · [MCP](https://www.helius.dev/docs/agents/mcp)
-- These RPC offers are not judged bounties. Neither was claimed as part of this research. Keep RPC keys server-side; the installed MCPs are development tools, not app dependencies.
-- **Spark / PREDICT:** Optional $1,000 **investment**, not a grant. The pm-AMM must be core to the working product, with a public repo and short demo. Actual on-chain users, trades, volume, and fees carry the most weight; simulated activity is not traction. The builder kit recommends a judge-accessible devnet demo, but the event brief does not say that devnet activity qualifies for the bounty traction metric.
+```
+app/                 Vite + React static app
+  src/lib/hedge.ts   pure maths: book walk, hedge side, coverage, payoff
+  src/lib/plan.ts    inputs + live venue state -> executable plan; atomic open instructions
+  src/lib/phoenix.ts Phoenix (Rise SDK): isolated subaccount per position, IOC open/close, deposit, onboarding
+  src/lib/pmamm.ts   pm-AMM (SDK injected): markets, exact quotes, swap/claim instructions
+  src/lib/tx.ts      compute budget, v0 message, size check
+  src/chain.ts       simulate -> sign (Wallet Standard) -> send -> confirm
+  public/markets.json reviewed market catalog (checked against chain at load)
+ops/                 operator scripts: create/seed, list, resolve markets
+test/                unit tests; test/fork = Surfpool mainnet-fork end-to-end
+```
 
-## PREDICT pm-AMM integration notes
+**Positions.** Each hedged perp lives in its own isolated Phoenix subaccount (index ≥ 1), funded from the
+trader's cross account. Margin and liquidation are independent per position. Hedge tokens are plain SPL tokens in the wallet.
 
-- The [builder kit](https://predict-pm-amm.dev/hackathon.md) covers devnet, mock USDC, faucet funding, and the create → trade → resolve → claim flow. The same program ID is deployed on mainnet: explicitly select the devnet RPC and collateral mint for demos.
-- [SDK quickstart](https://github.com/sparkfun-labs/pm-amm/blob/main/packages/sdk/README.md): read-only market lookup is separate from wallet signing. The SDK uses web3.js, Anchor and SPL Token peer dependencies; keep only one web3.js copy.
-- Use the published [quote helpers](https://predict-pm-amm.dev/helpers/pm-amm-helpers.ts) for accrual-aware quotes, fee and minimum output. Swap amounts are raw 6-decimal units; some high-level helpers expect human-readable USDC amounts instead.
-- Resolution is manual in the stock program, by the market authority after expiry. Publish a precise observation time, price source and comparator, and label the demo as manually settled. Minimum market duration is 300 seconds; winners can claim 1 mUSDC per winning outcome token. Keep an already-resolved example ready so judges don’t have to wait for expiry.
-- Use a **binary market**, not a vault, for a tradable downside outcome. Pre-create and seed it from the builder wallet. The [burner wallet kit](https://predict-pm-amm.dev/burner/README.md) lets judges quote, trade and claim without a wallet extension. It auto-funds a browser wallet with test collateral and SOL; the key lives in `localStorage`, so keep it strictly devnet-only.
-- Use batched market reads and avoid tight polling on public devnet RPC. Verify a quote, a landed swap and a claim against the same devnet market setup before wiring a perp venue.
-- [API reference](https://github.com/sparkfun-labs/pm-amm/blob/main/doc/api-reference.md) · [Bet-vault design](https://github.com/sparkfun-labs/pm-amm/blob/main/doc/bet-vault-v2.md) · [Solana Playground](https://playground.solana.com/)
+**Open transaction** (≈1,156 bytes, ≈850k CU, no lookup table needed):
+`[register child if new] + sync + move margin to child + IOC (min fill = size) + YES/NO ATAs + pm-AMM buy`
 
-## Hedge logic
+**Close transaction:** reduce-only IOC for the full size + sweep child collateral back + sell the hedge (while the market trades).
+After expiry the hedge is claimed separately.
 
-**Product direction: one Hedge Bet position across two venues.** The app is the unified place to open, monitor, and close a Phoenix perp and its pm-AMM hedge; it is not a custodial exchange. Keep a linked position record keyed by owner and position ID, with Phoenix subaccount and market, pm-AMM market and outcome, confirmed sizes and venue transaction signatures. Prefer a dedicated Phoenix subaccount for the proof to avoid reading unrelated trades as our fills. Track outcome tokens by confirmed transactions and reconcile wallet balances; fungible tokens in a shared wallet are not reserved for a specific position.
+## Run
 
-- **Paired open/close:** user-signed execution on one cluster is the target. For a paired close, reduce the perp and sell the hedge with enforced fill and slippage bounds, or revert both. Keep a separate emergency perp-only exit. If the hedge has expired, there is no immediate sale; closing the perp can leave a claim pending until resolution.
-- **External changes:** direct venue trades, liquidations, transfers and market resolution must be reconciled, not shown as app-executed paired fills. A passive program cannot react to them on its own. Automated unwinds require a keeper, scoped authority and explicit user consent; they cannot retroactively be atomic with an external event.
-- **Outcomes:** report confirmed perp P&L/fees/funding and hedge spent, sell proceeds or claim separately. Show open estimates separately from realized values. Track explicit states such as open, paired closed, hedge-only, awaiting resolution, and claimable. Never show a paper USD + devnet mUSDC total as actual account P&L.
-- **Build order:** add the position record and reconciliation logic, prove atomic paired open/close and rollback in a local runtime, then add a thin position screen. Keep the current paper/devnet implementation clearly labeled; it cannot yet execute both legs atomically.
+```bash
+npm install && npm --prefix app install
+npm test                     # unit tests
+npm run test:fork            # mainnet-fork e2e (needs surfpool on PATH)
+VITE_MARKET_AUTHORITY=<operator pubkey> VITE_RPC_URL=<mainnet rpc> npm run dev
+npm run build                # static site in app/dist
+```
 
-**Timed hedge MVP:** use seeded, reusable standalone SOL/USD binary markets with fixed 15-minute windows and a named reference price at a UTC observation time. `end_ts` is the AMM trading cutoff, not the resolution or payout time. Keep planned paired exits before the cutoff (start at least 60 seconds before it as a demo policy, not a guarantee); reject new timed entries that leave too little time. The keeper submits a scoped, idempotent reduce-only + sell request; the wrapper checks the clock window, exact position/market, fill and slippage limits. If the hedge cannot trade, do not roll forever or sell at any price: apply a user-selected perp-only fallback or surface the failed exit. At expiry the hedge goes into awaiting resolution, then claimable or lost. The perp has no automatic expiry.
+| env | meaning |
+|---|---|
+| `VITE_RPC_URL` | mainnet RPC used by the browser (public, so use a key restricted to your domain) |
+| `VITE_MARKET_AUTHORITY` | only catalog markets created by this authority are shown |
+| `VITE_CATALOG_URL` | catalog location, default `/markets.json` |
+| `VITE_PRIORITY_MICROLAMPORTS` | priority fee, default 20,000 |
 
-**Proposed product default (distinct from the fast demo):** offer predefined hourly SOL/USD expiries, with the next market seeded before the current one closes. Select the earliest approved market whose trading cutoff is safely after the trader's intended exit, not simply the next one on the clock. Longer holds should have a longer-dated option (e.g. 4 hours) rather than rolling every hour by default. Keep rolling opt-in; price it with real sell and buy quotes and decline if the replacement misses the coverage floor or spend cap. Do not spread seed liquidity across many assets, strikes and tenors before measuring fills. A Helius devnet scan on 2026-12-03 found 356 exact 3,600-second standalone mUSDC market accounts of the current layout, including an active seeded account with a SOL threshold title. This confirms the duration exists, not that any market is approved, adequately liquid, or suitable as the default on mainnet.
+## User flow
 
-**Read-only deployment check, 2026-12-03:** Helius confirmed pm-AMM is executable at the documented address on both clusters with matching executable payloads (loader metadata and trailing padding excluded), and confirmed both collateral mints have six decimals. Devnet uses mUSDC; mainnet uses real USDC. The [program reference](https://github.com/sparkfun-labs/pm-amm/blob/main/doc/api-reference.md) documents a 300-second minimum for standalone markets, swaps only before expiry, and authority-only resolution after expiry. Observed exact 10- and 15-minute standalone mUSDC market accounts on devnet. The scoped read found no 443-byte standalone real-USDC markets on mainnet; this is not a statement about other layouts, markets, or venue liquidity. No market was created or traded during these checks.
+1. Connect any Wallet Standard wallet (Phantom, Solflare, Backpack, …).
+2. **Activate Phoenix account** once. Phoenix co-signs onboarding through its API.
+3. **Deposit** USDC to Phoenix for perp margin. The hedge premium is paid from wallet USDC.
+4. Pick side, size, leverage and hedge %. The app chooses the nearest-expiry market whose strike protects
+   the trade, quotes both legs, re-quotes right before signing, simulates, then asks for one signature.
+5. Close any time (perp + hedge sale in one transaction), or hold the hedge to expiry and claim.
 
-**Event wiring:** use Phoenix trader/position state and confirmed liquidation history to distinguish liquidation from a normal or partial close. For pm-AMM, reconcile confirmed swap/resolve/claim transactions with market account fields and token deltas; the pinned SDK IDL does not publish typed swap/resolve/claim events. Do not treat an expiring market as resolved or a wallet balance decrease as a sale. The pm-AMM claim instruction settles the entire supplied YES/NO token-account balances, so don't assume claims can slice fungible tokens across linked positions. Use Helius account/transaction subscriptions for freshness and RPC backfill after disconnects; deduplicate by transaction signature plus instruction and reconcile against state before showing realized outcomes. Anchor `emit_cpi!` is an option for our own wrapper, not the source of truth. Locally test short fill, slippage rollback, duplicate keeper attempts, partial liquidation and the boundary immediately before/at expiry with Phoenix LiteSVM fixtures or a same-runtime Surfpool test.
+## Operating markets
 
-**Architecture:** Hedge Bet will host a non-custodial coordination backend; it is not an RPC-only client, validator, or matching engine. The planned deployment is a Node API for cached quotes and unsigned transaction review, a separate reconciliation/market lifecycle worker, and PostgreSQL for durable intents and evidence. The user's wallet signs; Phoenix and pm-AMM execute and settle their parts on Solana. The API and receipt logic currently run locally, and atomic open/close is verified on the isolated validator, not public devnet. See the [backend plan](docs/backend-plan.md) for deployment and acceptance gates.
+Markets are pm-AMM binary markets in mainnet USDC: *"SOL below $K"*, resolving YES if the Pyth SOL/USD
+price at the end time is below K. The operator is the market authority; swaps pay a 2% fee on the USDC leg, part of which goes to the market creator's USDC account.
 
-**Atomic execution target:** both legs fill or neither does. On one cluster, first test a single transaction with a [Phoenix immediate-or-cancel order](https://github.com/Ellipsis-Labs/rise-public/blob/master/rust/ix/src/order_packet.rs) whose minimum base-lot fill equals the requested size, followed by a pm-AMM swap with a minimum output. The SDK exposes the field; verify the deployed handler actually errors on an undersized fill, and that both instructions fit one transaction. Test success, insufficient Phoenix depth, and pm-AMM slippage (must roll back the Phoenix fill). The paper + devnet prototype cannot prove this invariant; use a same-runtime local test, not a mainnet trade.
+```bash
+export RPC_URL=<mainnet rpc> OPERATOR_KEYPAIR=~/.config/solana/hedge-bet-operator.json
+node ops/create-market.mjs --strike 58 --end 2026-12-08T20:00:00Z --liquidity 500          # simulate
+node ops/create-market.mjs --strike 58 --end 2026-12-08T20:00:00Z --liquidity 500 --send   # create + seed + add to catalog
+node ops/markets.mjs                                                                         # status of catalog markets
+node ops/resolve.mjs --send                                                                  # resolve everything due
+```
 
-**Market choice:** use a seeded standalone binary market: “Is the prescribed SOL/USD price strictly below $X at observation time T?” Buy YES below entry for a long; buy NO on a market with a strike above entry for a short (NO includes equality). Start with one SOL strike and expiry for the demo. Avoid per-trade market creation and vaults. Reuse an existing open, liquid market only if its rules, reference feed, expiry and authority are known and match; otherwise a builder must create and seed a reusable market. Its trading cutoff must be at or before T. The market authority resolves after the observation; the protocol does not check the feed. Keep the written settlement source, timestamp/time zone, observation window and missing-data policy with the reviewed catalog entry, not inferred from a title.
+`ops/resolve.mjs` reads Pyth's sponsored SOL/USD account (`7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`)
+and only accepts a price published within 5 minutes after expiry with confidence under 0.5%. Run it every
+minute (cron/systemd). If it misses the window it refuses to guess; resolve manually with
+`--price <usd> --source <evidence>`.
 
-- `src/venues.cjs`: reads the [public Phoenix market and L2 book](https://docs.phoenix.trade/sdk/markets.md) for a paper fill. The [Rise SDK](https://docs.phoenix.trade/sdk/rise) documents these market data capabilities and later order instructions; no Phoenix SDK signing or order endpoint is used here. On the pm-AMM side it verifies the devnet genesis hash, program-owned market account, PDA, collateral mint, standalone status, configured resolver, title and trading cutoff. It uses the official accrual-aware [quote helper](https://predict-pm-amm.dev/helpers/pm-amm-helpers.ts), vendored unmodified in `src/vendor/` with its MIT notice (SHA-256 `9aec15504a39e927fe2a6de57ba318e3837c576189ec988b454a11a42bdca6c6`).
-- `src/hedge.cjs`: simulates a full fill by walking the Phoenix book and applying the taker fee. It matches the exact event against an operator-reviewed catalog. For a fixed user-supplied mUSDC budget it chooses the best fresh minimum fill, returns the proposed swap arguments and expiry, or returns `needs-market` / `no-usable-quote`. These are quote results, not order or wallet records. Do not retry an old quote or submit without fresh quote and wallet review.
-- `scenario()` returns the leg P&Ls separately and an illustrative combined number. It accepts different perp exit and settlement prices for basis risk, and models taker fees plus a user-supplied funding assumption. The PM swap fee is included in the premium, not charged twice. This is not a margin/liquidation model: the payout is capped, may arrive late or never if the resolver fails, and does not prevent liquidation before settlement. Paper USD and mUSDC are not interchangeable. There is no cross-collateral or atomic two-leg execution.
+## Risks to understand
 
-## Backend toolbox
-
-See the [backend toolbox runbook](docs/backend-toolbox.md) for the Rise WebSocket paper lab, live devnet quotes, receipt journal, sizing and liquidity sweeps, replay commands, RPC boundaries, and contract test plan. The lab records separate paper fills and devnet observations; it does not send transactions or claim atomic execution.
-
-## Development progress
-
-- [Development plan](docs/backend-plan.md) — build sequence and acceptance gates.
-- [Batch log](docs/workbatches.md) — chronological checkpoints, verification results, and remaining work.
-- [Frontend handoff](docs/frontend-handoff.md) — user journeys, API wiring, and acceptance tests.
+- The perp can be liquidated before expiry. The hedge only pays at expiry.
+- Hedge payout is binary at the strike. Losses past the strike beyond the cover are not hedged.
+- Markets are resolved by the operator key from Pyth. That is a trust assumption, shown in the app.
+- pm-AMM liquidity is finite: large hedges move the price, and the app refuses cover the pool cannot provide.
