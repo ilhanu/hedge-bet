@@ -1,23 +1,27 @@
 {
-  "name": "hedge-bet-logic",
-  "version": "0.1.0",
+  "name": "hedge-bet",
+  "version": "1.0.0",
   "private": true,
-  "engines": {
-    "node": ">=22.18"
-  },
+  "type": "module",
+  "engines": { "node": ">=22.18" },
   "scripts": {
-    "test": "node --test",
-    "check:venues": "node scripts/check-venues.cjs",
-    "lab": "node scripts/lab.cjs"
+    "test": "node --test test/*.test.mjs",
+    "test:fork": "node --test test/fork/*.test.mjs",
+    "market:create": "node ops/create-market.mjs",
+    "market:resolve": "node ops/resolve-market.mjs",
+    "markets:check": "node ops/check-markets.mjs"
   },
   "dependencies": {
     "@anchor-lang/core": "1.0.1",
-    "@ellipsis-labs/rise": "0.12.1",
-    "@noble/curves": "1.9.7",
+    "@ellipsis-labs/rise": "0.13.0",
     "@pm-amm/sdk": "0.2.0",
+    "@solana/kit": "8.6.0",
     "@solana/spl-token": "0.4.14",
-    "@solana/web3.js": "1.98.4",
-    "bs58": "4.0.1",
-    "pg": "8.23.1"
+    "@solana/web3.js": "1.98.4"
+  },
+  "devDependencies": {
+    "@solana/surfpool": "1.9.0",
+    "@solana/kit-plugin-rpc": "0.23.0",
+    "@solana/kit-plugin-signer": "0.23.0"
   }
 }
