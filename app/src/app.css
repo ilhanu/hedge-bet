@@ -15,10 +15,8 @@ a { color: var(--hedge); text-underline-offset: 3px; }
 .main { flex: 1; width: 100%; max-width: 1440px; margin: 0 auto; padding: var(--space-4) var(--space-5) var(--space-6);
   display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--space-4); align-items: start; }
 .col-main, .col-side { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-.col-side { position: sticky; top: 76px; max-height: calc(100dvh - 88px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-bottom: 2px; }
-@media (max-width: 1080px) { .col-side { max-height: none; overflow: visible; } }
-@media (max-width: 1080px) { .main { grid-template-columns: minmax(0, 1fr); } .col-side { position: static; order: -1; } .col-main { order: 0; } }
-@media (max-width: 1080px) and (min-width: 700px) { .col-side { order: 1; } }
+.col-side { position: sticky; top: 76px; }
+@media (max-width: 900px) { .main { grid-template-columns: minmax(0, 1fr); } .col-side { position: static; order: -1; } .col-main { order: 0; } }
 @media (max-width: 560px) { .main { padding: var(--space-3) var(--space-3) var(--space-5); gap: var(--space-3); } }
 
 /* ---------- Buttons ---------- */
@@ -151,7 +149,12 @@ a { color: var(--hedge); text-underline-offset: 3px; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 
 /* ---------- Ticket ---------- */
-.ticket { display: flex; flex-direction: column; gap: var(--space-4); }
+.card.ticket { display: grid; grid-template-rows: minmax(0, 1fr) auto; padding: 0; max-height: max(180px, calc(100dvh - var(--ticket-start, 170px))); }
+.ticket-body { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: var(--space-4); }
+.ticket-action { min-width: 0; padding: 10px var(--space-4); border-top: 1px solid var(--line); display: grid; gap: 6px; }
+.ticket-action .btn { white-space: normal; line-height: 1.15; }
+.ticket .ticket-fields { gap: 12px; }
+@media (min-width: 901px) and (max-width: 1080px) { .main { grid-template-columns: minmax(0, 1fr) 340px; } }
 .ticket-fields { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
 .ticket-fields:disabled { opacity: .6; }
 .ticket .hb-seg { display: grid; width: 100%; }
@@ -455,3 +458,5 @@ a { color: var(--hedge); text-underline-offset: 3px; }
 .guide-actions { justify-content: flex-end; margin-top: 20px; }
 .guide-link { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; font: inherit; }
 .guide-link:hover { text-decoration: underline; }
+
+.prow .close-actions { gap: 5px; }

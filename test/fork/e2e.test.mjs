@@ -118,7 +118,7 @@ test('close: reduce-only IOC + sell hedge back in one transaction', async () => 
   assert.equal((await tokens(trader.address, market)).yes, 0);
 });
 
-test('reopen on the same (now empty) child, then settle the hedge after expiry', async () => {
+test('reopen the same child, close perp only, and claim the retained hedge at expiry', async () => {
   const p = await planOpen();
   const ixs = [
     ...(await phx.buildOpen({ owner: trader.address, child: 1, isNew: false, side: 'long', size: SIZE, priceLimit: p.fill.priceLimit, margin: p.margin })),
@@ -127,6 +127,11 @@ test('reopen on the same (now empty) child, then settle the hedge after expiry',
   const r = await send(ixs, trader);
   assert.ok(r.ok, J(r));
   const yes = (await tokens(trader.address, market)).yes;
+  const exit = walkBook(await phx.book(), 'short', SIZE, 0, SLIPPAGE_BPS);
+  const closed = await send(await phx.buildClose({ owner: trader.address, child: 1, positionSide: 'long', size: SIZE, priceLimit: exit.priceLimit }), trader);
+  assert.ok(closed.ok, J(closed));
+  assert.equal((await child(trader.address, 1)).size, 0);
+  assert.equal((await tokens(trader.address, market)).yes, yes);
   await cheat('surfnet_timeTravel', [{ absoluteTimestamp: (market.endTs + 60) * 1000 }]);
   const res = await send([(await import('../../app/src/lib/pmamm.ts')).toKit(await pm.client.ix.resolveMarket({ signer: new (await import('@solana/web3.js')).default.PublicKey(op.address), market: new (await import('@solana/web3.js')).default.PublicKey(market.address), side: 'yes' }))], op);
   assert.ok(res.ok, J(res));

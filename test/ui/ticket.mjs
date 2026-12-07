@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 try {
-  for (const width of [320, 390, 1280]) {
-    const page = await browser.newPage({ viewport: { width, height: 844 } });
+  for (const [width, height] of [[320, 568], [390, 844], [1024, 720], [1280, 720]]) {
+    const page = await browser.newPage({ viewport: { width, height } });
     await page.goto(process.argv[2] || 'http://127.0.0.1:4173', {waitUntil:'domcontentloaded'});
     await page.getByRole('button', {name:'Next',exact:true}).click();
     await page.getByRole('button', {name:'Back',exact:true}).click();
@@ -12,11 +12,16 @@ try {
     await page.getByRole('button', {name:'Next',exact:true}).click();
     await page.getByRole('button', {name:'Start trading'}).click();
     await page.reload({waitUntil:'domcontentloaded'});
+    const action = page.locator('.ticket-action .btn-cta');
+    const initial = await action.boundingBox();
+    assert.ok(initial && initial.y >= 0 && initial.y + initial.height <= height, width + ': submit starts in viewport ' + JSON.stringify(initial));
     const exits = page.getByRole('checkbox', {name:'Take profit / Stop loss'});
     await exits.check();
     assert.equal(await page.locator('.guide[open]').count(),0);
     await page.getByRole('textbox',{name:'Take profit price'}).fill('70');
     await page.getByRole('textbox',{name:'Stop loss price'}).fill('56');
+    const expanded = await action.boundingBox();
+    assert.ok(expanded && Math.abs(initial.y - expanded.y) <= 1, width + ': optional controls do not move submit');
     const overflow = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.col-side,.ticket,.tpsl')].map(e=> e.scrollWidth-e.clientWidth));
     assert.ok(overflow.every(x=>x<=1), width + ': overflow ' + overflow);
     await page.getByRole('button',{name:'Quick start'}).click();

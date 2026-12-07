@@ -150,6 +150,8 @@ export function createPmAmm({ sdk, web3, spl, connection, collateralMint = USDC_
     },
 
     usdcAta: (owner: string): Address => address(spl.getAssociatedTokenAddressSync(mint, pk(owner)).toBase58()),
+    outcomeAta: (owner: string, m: HedgeMarket, outcome: 'yes' | 'no'): Address =>
+      address(spl.getAssociatedTokenAddressSync(pk(outcome === 'yes' ? m.yesMint : m.noMint), pk(owner)).toBase58()),
   };
 }
 

@@ -45,7 +45,7 @@ export function PhoenixOpen({ conn, children, markets, balances, mark, onDone, o
   const now = Date.now() / 1000;
   const open = children.filter((c) => c.size !== 0);
 
-  const closePosition = (c: Child) => run('c' + c.index, async () => {
+  const closePosition = (c: Child, sellHedge = false) => run('c' + c.index, async () => {
     const side = c.size > 0 ? 'long' : 'short';
     const size = Math.abs(c.size);
     const mk = await phx.market();
@@ -55,14 +55,14 @@ export function PhoenixOpen({ conn, children, markets, balances, mark, onDone, o
     const link = links[c.index];
     const m = link && markets.find((x) => x.address === link.market);
     const held = m ? balances[m.address]?.[link.outcome] ?? 0 : 0;
-    let sold = false;
-    if (m && held > 0 && status(m, now) === 'trading') {
+    if (sellHedge) {
+      if (!m || held <= 0 || status(m, Date.now() / 1000) !== 'trading') throw new Error('The hedge cannot be sold right now. Use Close perp to keep it.');
       const out = pm.quoteSell(m, link.outcome, held);
+      if (out <= 0) throw new Error('The hedge has no executable sell quote. Use Close perp to keep it.');
       ixs.push(...(await pm.buildSwap(owner, m, link.outcome === 'yes' ? 'yesToUsdc' : 'noToUsdc', held, pm.minOut(out, SLIPPAGE_BPS))));
-      sold = true;
     }
     const sig = await sendIxs(conn, ixs, 1_200_000);
-    return ['Closed ' + side + ' ' + usd(size * (mark || c.entry)) + (sold ? ' and sold the hedge' : ''), sig];
+    return ['Closed ' + side + ' ' + usd(size * (mark || c.entry)) + (sellHedge ? ' and sold the hedge' : ''), sig];
   });
 
   if (!open.length) return <Empty title="No open positions" body="Open a trade from the ticket. It shows up here with live PnL." />;
@@ -82,7 +82,10 @@ export function PhoenixOpen({ conn, children, markets, balances, mark, onDone, o
             <span data-label="Entry · Mark">{price(c.entry)}<small>{price(mark)}</small></span>
             <span data-label="PnL" className={pnl >= 0 ? 'is-up' : 'is-down'}>{signedUsd(pnl)}</span>
             <span data-label="Hedge">{m ? <>{usd(held)} payout<small>{m.name}</small></> : <span className="hb-caption">None</span>}</span>
-            <span className="r"><button className="btn btn-sm" disabled={!!busy} onClick={() => closePosition(c)}>{busy === 'c' + c.index ? <><Spinner /> Closing</> : m && status(m, now) === 'trading' ? 'Close + sell hedge' : 'Close'}</button></span>
+            <span className="r close-actions">
+              <button className="btn btn-sm" disabled={!!busy} onClick={() => closePosition(c)}>{busy === 'c' + c.index ? <><Spinner /> Closing</> : 'Close perp'}</button>
+              {m && held > 0 && status(m, now) === 'trading' && <button className="btn btn-sm btn-ghost" disabled={!!busy} onClick={() => closePosition(c, true)}>Close + sell hedge</button>}
+            </span>
           </div>
         );
       })}

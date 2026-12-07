@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Wallet } from '@wallet-standard/base';
 import { usd } from './format';
 import { Trade } from './Trade';
@@ -53,6 +53,23 @@ export function App() {
   const owner = conn?.account.address;
   const tried = useRef(false);
   const lastOwner = useRef<string | undefined>(undefined);
+  const mainRef = useRef<HTMLElement>(null);
+
+  // The dismissible banners wrap differently on mobile. Reserve their actual height, not an
+  // estimated breakpoint, so the ticket footer fits even when both banners are visible.
+  useLayoutEffect(() => {
+    const main = mainRef.current!;
+    const header = main.parentElement!;
+    const resize = () => {
+      const top = main.getBoundingClientRect().top + window.scrollY + parseFloat(getComputedStyle(main).paddingTop);
+      main.style.setProperty('--ticket-start', Math.ceil(top + 12) + 'px');
+    };
+    const observer = new ResizeObserver(resize);
+    for (const el of header.querySelectorAll(':scope > .hdr, :scope > .banner')) observer.observe(el);
+    window.addEventListener('resize', resize);
+    resize();
+    return () => { observer.disconnect(); window.removeEventListener('resize', resize); };
+  }, [notice, feedDown]);
 
   // Wallets: discover, silently restore the last one, follow account switches inside the wallet.
   useEffect(() => watchWallets(setWallets), []);
@@ -217,7 +234,7 @@ export function App() {
           <span><strong>Live Phoenix prices interrupted.</strong> Reconnecting… Quotes fall back to the last REST snapshot; liquidations and TP/SL catch up once prices return.</span>
         </div>
       )}
-      <main className="main">
+      <main className="main" ref={mainRef}>
         <div className="col-main">
           <section className="card chart-card" aria-label="Chart">
             <div className="card-head">
@@ -260,11 +277,8 @@ export function App() {
               : posTab === 'funding' && paper ? <FundingHistory account={paper} />
               : <Holdings conn={conn} markets={markets} balances={balances} onDone={done} onError={fail} />}
           </section>
-        </div>
-
-        <aside className="col-side" id="ticket">
           {conn && (
-            <section className="card acct-card" aria-label="Account">
+            <section className="card acct-card" id="trading-account" aria-label="Account">
               {PAPER_PERPS ? (
                 <>
                   <div className="stat"><span>Paper margin</span><b className="num">{paper ? usd(paper.balance) : '—'}</b></div>
@@ -296,6 +310,9 @@ export function App() {
               )}
             </section>
           )}
+        </div>
+
+        <aside className="col-side" id="ticket">
           <Trade markets={markets} conn={conn} margin={margin} usdc={usdc} sol={sol} onDone={done} onError={fail} onConnect={() => setModal(true)}
             onFaucet={getTestUsdc} faucetBusy={faucetBusy} onPlan={setPlan} />
         </aside>

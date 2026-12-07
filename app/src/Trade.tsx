@@ -125,11 +125,12 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
 
   return (
     <section className="card ticket" aria-label="Order ticket">
+      <div className="ticket-body" tabIndex={0} role="region" aria-label="Order settings">
       <fieldset className="ticket-fields" disabled={!!stage}>
       <SideToggle value={side} onChange={(s: Side) => { if (!stage) { setSide(s); setChosen(''); setTp(''); setSl(''); } }} />
 
       <div className="fld">
-        <div className="fld-head"><label htmlFor="size">Position size</label>{conn && <span className="hb-caption">Available {usd(margin)} {PAPER_PERPS ? 'paper margin' : 'margin'}</span>}</div>
+        <div className="fld-head"><label htmlFor="size">Position size</label>{conn && <a className="hb-caption" href="#trading-account">{usd(margin)} {PAPER_PERPS ? 'paper margin' : 'margin'}</a>}</div>
         <div className={'money' + (sizeError && sizeUsd ? ' is-bad' : '')}>
           <span aria-hidden="true">$</span>
           <input id="size" inputMode="decimal" autoComplete="off" value={sizeUsd} onChange={(e) => setSizeUsd(e.target.value.replace(/[^0-9.,]/g, ''))} aria-invalid={!!sizeError} aria-describedby="size-hint" />
@@ -195,11 +196,6 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
       {plan?.note && hedgePct > 0 && <p className="msg" role="status"><Icon name="info" size={14} /> {plan.note}</p>}
       {needSol && <p className="msg is-warn"><Icon name="alert" size={14} /> The hedge is a devnet transaction and needs a little devnet SOL for fees. Use “Get free test funds”, <a href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">the Solana faucet</a>, or set protection to Off.</p>}
 
-      <button className={'btn btn-cta' + (side === 'short' ? ' is-short' : ' is-long')} disabled={cta.disabled} onClick={cta.action ?? open}>
-        {(stage || faucetBusy) && <Spinner />} {cta.label}{!cta.action && !stage && plan && !cta.disabled ? ' · ' + usd(plan.perp.notional, 0) : ''}
-      </button>
-      {pendingSig && <p className="msg" role="status"><Spinner /> Sent, waiting for confirmation. <a href={EXPLORER(pendingSig)} target="_blank" rel="noreferrer">View transaction</a></p>}
-
       <fieldset className="ticket-fields" disabled={!!stage}>
       {PAPER_PERPS && (
         <div className="fld">
@@ -243,6 +239,14 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
       </dl>
       </details>
       <p className="fine">Hedges settle at expiry. They do not prevent liquidation.</p>
+      </div>
+      <div className="ticket-action">
+      <button className={'btn btn-cta' + (side === 'short' ? ' is-short' : ' is-long')} disabled={cta.disabled} onClick={cta.action ?? open}>
+        {(stage || faucetBusy) && <Spinner />} {cta.label}{!cta.action && !stage && plan && !cta.disabled ? ' · ' + usd(plan.perp.notional, 0) : ''}
+      </button>
+      {pendingSig && <p className="msg" role="status"><Spinner /> Sent, waiting for confirmation. <a href={EXPLORER(pendingSig)} target="_blank" rel="noreferrer">View transaction</a></p>}
+
+      </div>
     </section>
   );
 }
