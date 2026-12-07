@@ -24,12 +24,27 @@ export class PlanError extends Error {
  * Open markets with clear terms and liquidity whose strike protects this side. Markets with a decent
  * pool and at least an hour left come first; within that, nearest expiry, then strike nearest entry.
  */
-export function eligible(markets: Market[], side: Side, entry: number, now = Date.now() / 1000): Market[] {
+/** A strike this close to entry protects almost nothing; rank it after meaningful ones. */
+export const MIN_STRIKE_DISTANCE = 0.02;
+
+/**
+ * Hedge markets for a trade, best first: liquid with time left, then a meaningful strike (at least 2% from
+ * entry and, when the liquidation price is known, not past it: a hedge that pays just before liquidation
+ * protects the most), then nearest expiry, then the strike closest to liquidation (or entry).
+ */
+export function eligible(markets: Market[], side: Side, entry: number, now = Date.now() / 1000, liquidation?: number): Market[] {
   const good = (m: Market) => (m.poolUsd >= GOOD_POOL_USD && m.endTs - now >= GOOD_TIME_LEFT ? 0 : 1);
+  const band = (m: Market) => {
+    const k = m.terms!.strike, d = Math.abs(k - entry) / entry;
+    const pastLiq = liquidation !== undefined && (side === 'long' ? k < liquidation : k > liquidation);
+    return d >= MIN_STRIKE_DISTANCE && !pastLiq ? 0 : 1;
+  };
+  const anchor = liquidation ?? entry;
   return markets
     .filter((m) => m.terms && !m.resolved && m.endTs - now > MIN_TIME_LEFT && m.poolUsd >= MIN_POOL_USD
       && hedgeOutcome(side, entry, m.terms.strike, m.terms.kind))
-    .sort((a, b) => good(a) - good(b) || a.endTs - b.endTs || Math.abs(entry - a.terms!.strike) - Math.abs(entry - b.terms!.strike));
+    .sort((a, b) => good(a) - good(b) || band(a) - band(b) || a.endTs - b.endTs
+      || Math.abs(anchor - a.terms!.strike) - Math.abs(anchor - b.terms!.strike));
 }
 
 export async function makePlan(phx: Phoenix, pm: PmAmm, markets: Market[], input: Inputs, chosen?: string): Promise<Executable> {
@@ -43,7 +58,7 @@ export async function makePlan(phx: Phoenix, pm: PmAmm, markets: Market[], input
   const none = (note: string | null): Executable => ({ perp, hedge: null, market: null, amountIn: 0, minOut: 0, note });
 
   if (input.hedgePct <= 0) return none(null);
-  const list = eligible(markets, input.side, fill.avgPrice);
+  const list = eligible(markets, input.side, fill.avgPrice, Date.now() / 1000, perp.liquidation);
   const market = (chosen && list.find((m) => m.address === chosen)) || list[0];
   if (!market) return none('No open hedge market fits this trade right now. You can still trade the perp on its own.');
   const { kind, strike } = market.terms!;

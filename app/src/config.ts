@@ -13,7 +13,8 @@ export const PAPER_PERPS = CLUSTER === 'devnet';
  * for keyless/public endpoints: anything in a VITE_ variable is readable by every visitor.
  */
 const origin = typeof location !== 'undefined' ? location.origin : 'http://localhost';
-export const RPC_URLS: string[] = String(env.VITE_RPC_URLS || origin + '/api/rpc')
+// On devnet the browser can also reach the keyless public RPC directly if our proxy is down.
+export const RPC_URLS: string[] = String(env.VITE_RPC_URLS || origin + '/api/rpc' + (CLUSTER === 'devnet' ? ',https://api.devnet.solana.com' : ''))
   .split(',').map((s) => s.trim()).filter(Boolean).map((u) => (u.startsWith('/') ? origin + u : u));
 /** Phoenix only exists on mainnet; prices and market data come from its public API either way. */
 export const PHOENIX_RPC_URL: string = env.VITE_PHOENIX_RPC_URL || 'https://api.mainnet-beta.solana.com';

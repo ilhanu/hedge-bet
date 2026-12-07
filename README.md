@@ -65,6 +65,12 @@ those are compiled into the public bundle.
 | `ORBITFLARE_RPC_URL` | server | primary RPC, e.g. `https://devnet.rpc.orbitflare.com/?api_key=<license key>` |
 | `HELIUS_RPC_URL` | server | fallback RPC, e.g. `https://devnet.helius-rpc.com/?api-key=<key>` |
 | `VITE_CLUSTER` | client | `devnet` (default: real pm-AMM hedges, simulated perps) or `mainnet` |
+| `HB_DRIP_KEY` | server | devnet only: keypair (JSON byte array) that funds `/api/drip` (devnet SOL for fees, mUSDC fallback) |
+
+`ORBITFLARE_RPC_URL` must use the RPC **license key** (`ORBIT-…`), not the Customer API key: the latter returns
+`invalid API key`. Check a deployment with `GET /api/rpc?health` (lists each upstream host and whether it answers; never
+prints keys). On devnet the keyless public RPC is always the last fallback (server and browser), so a bad key degrades
+instead of breaking (`RPC_PUBLIC_FALLBACK=0` disables it).
 
 Local dev: `ORBITFLARE_RPC_URL=… HELIUS_RPC_URL=… npm run dev` serves the same `/api/rpc` from the Vite dev server.
 
@@ -75,13 +81,19 @@ Local dev: `ORBITFLARE_RPC_URL=… HELIUS_RPC_URL=… npm run dev` serves the sa
 from the live book every 2.5 s and once more before signing. History comes from `GET /v1/candles/SOL`. If the socket
 drops, the client reconnects with backoff and quotes fall back to the REST book.
 
+**Paper perps follow Phoenix mainnet** (devnet mode): entries and exits walk the live order book, taker fee, max leverage
+and maintenance margin come from the Phoenix market config, liquidation follows the live mark price, and funding is
+settled every hour at Phoenix's current funding rate (`/v1/markets/stats/latest`), which also moves the liquidation price.
+
 Everything in the UI is priced in USD: the position size is a USD notional, converted to SOL perp lots (0.01 SOL)
 at the live price.
 
 ## User flow
 
 1. Connect any Wallet Standard wallet (Phantom, Solflare, Backpack, …). The last wallet reconnects silently on reload.
-   On devnet, top up test USDC from the account card (pm-AMM faucet, 1,000 per hour).
+   On devnet a checklist appears until the wallet is ready; **Get free test funds** gets 1,000 mUSDC from the pm-AMM
+   faucet and 0.05 devnet SOL from `/api/drip` (the pm-AMM faucet currently sends no SOL). If the faucet refuses, the
+   drip sends 250 mUSDC instead.
 2. **Activate Phoenix account** once. Phoenix co-signs onboarding through its API.
 3. **Deposit** USDC to Phoenix for perp margin. The hedge premium is paid from wallet USDC.
 4. Pick side, size, leverage and hedge %. The app chooses the nearest-expiry market whose strike protects

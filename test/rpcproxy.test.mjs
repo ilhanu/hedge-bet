@@ -37,6 +37,21 @@ test('proxy rate limits per client and rejects junk', async () => {
 });
 
 test('upstreams from env keep order: OrbitFlare then Helius', () => {
-  assert.deepEqual(upstreamsFromEnv({ ORBITFLARE_RPC_URL: 'a', HELIUS_RPC_URL: 'b' }), ['a', 'b']);
-  assert.deepEqual(upstreamsFromEnv({ RPC_UPSTREAMS: 'x, y' }), ['x', 'y']);
+  const pub = 'https://api.devnet.solana.com';
+  assert.deepEqual(upstreamsFromEnv({ ORBITFLARE_RPC_URL: 'a', HELIUS_RPC_URL: 'b' }), ['a', 'b', pub]);
+  assert.deepEqual(upstreamsFromEnv({ RPC_UPSTREAMS: 'x, y' }), ['x', 'y', pub]);
+  assert.deepEqual(upstreamsFromEnv({}), [pub]);
+  assert.deepEqual(upstreamsFromEnv({ ORBITFLARE_RPC_URL: 'a', VITE_CLUSTER: 'mainnet' }), ['a']);
+  assert.deepEqual(upstreamsFromEnv({ ORBITFLARE_RPC_URL: 'a', RPC_PUBLIC_FALLBACK: '0' }), ['a']);
+});
+
+test('rpc proxy: identical market scans are served from a short cache with the caller id', async () => {
+  let calls = 0;
+  const f = async () => { calls++; return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: [{ pubkey: 'x' }] }), { status: 200 }); };
+  const proxy = createRpcProxy({ upstreams: ['https://a'], fetch: f, limiter: () => true });
+  const scan = (id) => JSON.stringify({ jsonrpc: '2.0', id, method: 'getProgramAccounts', params: [PM_AMM_PROGRAM, { filters: [{ dataSize: 443 }, { memcmp: { offset: 0, bytes: 'a' } }] }] });
+  const a = await proxy('POST', scan(1), 'ip'), b = await proxy('POST', scan(7), 'ip');
+  assert.equal(calls, 1);
+  assert.equal(JSON.parse(b.text).id, 7);
+  assert.deepEqual(JSON.parse(b.text).result, JSON.parse(a.text).result);
 });

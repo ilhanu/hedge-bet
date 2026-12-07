@@ -3,7 +3,8 @@ import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
-import { createRpcProxy, upstreamsFromEnv } from './src/lib/rpcproxy.ts';
+import { createRpcProxy, upstreamHealth, upstreamsFromEnv } from './src/lib/rpcproxy.ts';
+import { createDrip, handleDrip, parseKey } from './src/lib/drip.ts';
 
 const ds = fileURLToPath(new URL('../design-system/', import.meta.url));
 
@@ -49,7 +50,21 @@ function rpcProxyDev() {
       const ups = upstreamsFromEnv(process.env as Record<string, string | undefined>);
       if (!ups.length) return;
       const proxy = createRpcProxy({ upstreams: ups });
-      server.middlewares.use('/api/rpc', (req: any, res: any) => {
+      const env = process.env as Record<string, string | undefined>;
+      const drip = env.HB_DRIP_KEY ? createDrip({ rpcUrls: ups, key: parseKey(env.HB_DRIP_KEY) }) : null;
+      server.middlewares.use('/api/drip', (req: any, res: any) => {
+        let body = '';
+        req.on('data', (c: any) => { body += c; });
+        req.on('end', async () => {
+          const { status, body: out } = await handleDrip(drip, req.method, body, req.socket.remoteAddress ?? 'dev');
+          res.statusCode = status; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(out));
+        });
+      });
+      server.middlewares.use('/api/rpc', async (req: any, res: any) => {
+        if (req.method === 'GET' && String(req.url).includes('health')) {
+          const u = await upstreamHealth(ups);
+          res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ ok: u.some((x) => x.ok), upstreams: u })); return;
+        }
         let body = '';
         req.on('data', (c: any) => { body += c; });
         req.on('end', async () => {

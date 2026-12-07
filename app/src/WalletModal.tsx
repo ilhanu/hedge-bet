@@ -16,6 +16,8 @@ export function WalletModal({ open, wallets, onClose, onPick }: {
   const ref = useRef<HTMLDialogElement>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [settled, setSettled] = useState(false); // Wallet Standard wallets register asynchronously
+  useEffect(() => { const t = setTimeout(() => setSettled(true), 800); return () => clearTimeout(t); }, []);
   useEffect(() => {
     const d = ref.current; if (!d) return;
     if (open && !d.open) { setError(null); d.showModal(); }
@@ -47,6 +49,8 @@ export function WalletModal({ open, wallets, onClose, onPick }: {
             </li>
           ))}
         </ul>
+      ) : !settled ? (
+        <div className="wm-empty"><p><Spinner /> Looking for wallets…</p></div>
       ) : (
         <div className="wm-empty">
           <p>No Solana wallet found in this browser. Install one, then reload:</p>

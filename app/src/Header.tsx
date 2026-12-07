@@ -1,16 +1,19 @@
 import { useCallback, useState } from 'react';
 import { Avatar, Icon, StatusDot, useCopy, useDismiss } from './ui';
-import { pct, price, short, usd } from './format';
-import { useDayStats, useFeed, useTickDirection } from './market';
+import { countdown, pct, price, short, usd, usdCompact } from './format';
+import { useDayStats, useFeed, useMarketStats, useNextFunding, useTickDirection } from './market';
 import { CLUSTER, EXPLORER_ADDR } from './config';
 import type { Connected } from './wallet';
 
 export function Header({ conn, onConnect, onDisconnect, balance }: { conn: Connected | null; onConnect: () => void; onDisconnect: () => void; balance: number | null }) {
   const f = useFeed();
   const stats = useDayStats();
+  const ms = useMarketStats();
+  const nextFunding = useNextFunding();
   const last = f.mark || f.mid;
   const dir = useTickDirection(last);
-  const change = stats && last ? (last - stats.open) / stats.open : null;
+  const ref24 = ms?.prevDayMark || stats?.open;
+  const change = ref24 && last ? (last - ref24) / ref24 : null;
   const spread = f.book ? f.book.asks[0].price - f.book.bids[0].price : null;
   return (
     <header className="hdr">
@@ -25,6 +28,8 @@ export function Header({ conn, onConnect, onDisconnect, balance }: { conn: Conne
           <span className="tick-stats">
             <span><small>24h</small><b className={change == null ? '' : change >= 0 ? 'is-up' : 'is-down'}>{change == null ? '—' : pct(change)}</b></span>
             <span className="hide-sm"><small>24h range</small><b>{stats ? price(stats.low) + ' – ' + price(stats.high) : '—'}</b></span>
+            <span className="hide-sm" title="Phoenix mainnet funding, settled hourly. Positive: longs pay shorts."><small>Funding · {countdown(nextFunding)}</small><b>{ms ? pct(ms.fundingPerHour, 4) : '—'}</b></span>
+            <span className="hide-md"><small>Open interest</small><b>{ms ? usdCompact(ms.openInterest * (last || ms.mark)) : '—'}</b></span>
             <span className="hide-md"><small>Spread</small><b>{spread == null ? '—' : usd(spread, 2)}</b></span>
             <span className="hide-sm"><small>Feed</small><StatusDot status={f.status} /></span>
           </span>

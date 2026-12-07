@@ -42,8 +42,10 @@ export function toast(t: Omit<Toast, 'id'>, ms = t.tone === 'error' ? 12_000 : 7
   return id;
 }
 export function dismiss(id: number) { toasts = toasts.filter((t) => t.id !== id); emit(); }
+const subscribeToasts = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+const getToasts = () => toasts;
 export function Toaster() {
-  const list = useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => toasts);
+  const list = useSyncExternalStore(subscribeToasts, getToasts);
   return (
     <div className="ui-toasts" role="region" aria-label="Notifications">
       {list.map((t) => (

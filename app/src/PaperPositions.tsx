@@ -2,7 +2,7 @@
 // exit at the live Phoenix price.
 import { useState } from 'react';
 import { usd, signedUsd, price, until, pct, dateTime } from './format';
-import { closePaper, open, unrealized, type PaperAccount, type PaperPosition } from './lib/paper.ts';
+import { closePaper, effectiveLiquidation, equityPnl, nextFunding, open, type PaperAccount, type PaperPosition } from './lib/paper.ts';
 import type { Market } from './lib/plan.ts';
 import { loadPaper, phx, pm, savePaper, sendIxs, SWAP_CU } from './chain';
 import { paysLabel } from './Trade';
@@ -12,8 +12,8 @@ import type { Connected } from './wallet';
 const SLIPPAGE_BPS = 100;
 type Balances = Record<string, { yes: number; no: number }>;
 
-export function PaperOpen({ conn, account, markets, balances, mark, onDone, onError }: {
-  conn: Connected; account: PaperAccount; markets: Market[]; balances: Balances; mark: number;
+export function PaperOpen({ conn, account, markets, balances, mark, fundingPerHour, onDone, onError }: {
+  conn: Connected; account: PaperAccount; markets: Market[]; balances: Balances; mark: number; fundingPerHour: number | null;
   onDone: (msg: string, sig: string | null) => void; onError: (msg: string) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -48,7 +48,8 @@ export function PaperOpen({ conn, account, markets, balances, mark, onDone, onEr
         <span role="columnheader">Liq. price</span><span role="columnheader">PnL</span><span role="columnheader">Hedge</span><span role="columnheader" className="r">Action</span>
       </div>
       {live.map((p) => {
-        const pnl = mark ? unrealized(p, mark) : 0;
+        const pnl = mark ? equityPnl(p, mark) : 0;
+        const fundNext = fundingPerHour !== null && mark ? nextFunding(p, fundingPerHour, mark) : null;
         const m = p.hedge ? markets.find((x) => x.address === p.hedge!.market) : undefined;
         const held = m && p.hedge ? balances[m.address]?.[p.hedge.outcome] ?? 0 : 0;
         const value = m && held && !m.resolved && m.endTs > now ? pm.quoteSell(m, p.hedge!.outcome, held) / 1e6 : null;
@@ -58,8 +59,8 @@ export function PaperOpen({ conn, account, markets, balances, mark, onDone, onEr
             <span role="cell" data-label="Market"><span className={'side-tag is-' + p.side}>{p.side === 'long' ? 'Long' : 'Short'}</span> SOL-PERP <small>{Math.round((p.size * p.entry) / p.margin)}x</small></span>
             <span role="cell" data-label="Size">{usd(p.size * p.entry)}<small>margin {usd(p.margin)}</small></span>
             <span role="cell" data-label="Entry · Mark">{price(p.entry)}<small>{price(mark)}</small></span>
-            <span role="cell" data-label="Liq. price" className="is-liq">{price(p.liquidation)}</span>
-            <span role="cell" data-label="PnL" className={pnl >= 0 ? 'is-up' : 'is-down'}>{signedUsd(pnl)}<small>{pct(pnl / p.margin, 1)}</small></span>
+            <span role="cell" data-label="Liq. price" className="is-liq">{price(effectiveLiquidation(p))}</span>
+            <span role="cell" data-label="PnL" className={pnl >= 0 ? 'is-up' : 'is-down'}>{signedUsd(pnl)}<small>{pct(pnl / p.margin, 1)}{p.funding ? ' · funding ' + signedUsd(-p.funding) : ''}{fundNext !== null ? ' · next ' + signedUsd(-fundNext, 3) : ''}</small></span>
             <span role="cell" data-label="Hedge">{p.hedge ? <>{usd(p.hedge.tokens)} if {strike ? paysLabel(p.side, strike) : p.hedge.outcome.toUpperCase()}<small>{m ? (m.resolved ? 'resolved' : until(m.endTs)) : ''}{value !== null ? ' · worth ' + usd(value) : ''}</small></> : <span className="hb-caption">None</span>}</span>
             <span role="cell" className="r">
               <button className="btn btn-sm" disabled={!!busy} onClick={() => close(p)}>{busy === p.id ? <><Spinner /> Closing</> : value !== null ? 'Close + sell hedge' : 'Close'}</button>

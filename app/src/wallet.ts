@@ -11,7 +11,9 @@ export interface Connected { wallet: Wallet; account: WalletAccount }
 
 const LAST = 'hb.wallet';
 const supportsChain = (w: Wallet) => w.chains.some((c) => c === CHAIN || c === 'solana:mainnet' || c === 'solana:devnet');
-const usable = (w: Wallet) => supportsChain(w) && 'standard:connect' in w.features && 'solana:signTransaction' in w.features;
+// We send v0 transactions (they fit in 1,232 bytes and every current wallet signs them).
+const signsV0 = (w: Wallet) => { const v = (w.features['solana:signTransaction'] as any)?.supportedTransactionVersions; return !v || [...v].some((x: unknown) => x === 0); };
+const usable = (w: Wallet) => supportsChain(w) && 'standard:connect' in w.features && 'solana:signTransaction' in w.features && signsV0(w);
 
 export function watchWallets(cb: (ws: Wallet[]) => void): () => void {
   const api = getWallets();
@@ -62,9 +64,11 @@ export async function signTransaction(c: Connected, tx: Uint8Array): Promise<Uin
   return out.signedTransaction;
 }
 
+export const isRejection = (e: unknown) => (e as any)?.code === 4001 || /user rejected|rejected the request|request rejected|user denied|user cancel|declined|approval denied/i.test(String((e as any)?.message ?? e ?? ''));
+
 /** Friendly text for wallet errors (rejections are not failures). */
 export function walletError(e: unknown): string {
   const m = String((e as any)?.message ?? e ?? '');
-  if (/reject|denied|cancel|declined|closed/i.test(m) || (e as any)?.code === 4001) return 'Request cancelled in your wallet.';
+  if (isRejection(e)) return 'Request cancelled in your wallet.';
   return m || 'The wallet returned an error.';
 }

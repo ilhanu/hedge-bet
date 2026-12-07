@@ -23,6 +23,7 @@ Interface over Phoenix SOL perps + EXISTING pm-AMM markets (we never create mark
 - `npm run test:fork`: Surfpool mainnet fork, real programs and fake money. Spawns `test/fork/surfpool.sh` (needs `surfpool`).
   Time travel leaves Phoenix prices stale, so each suite starts its own fork.
 - `npm run build`: `app/dist`
+- Devnet test funds: `/api/drip` (`app/src/lib/drip.ts`, env `HB_DRIP_KEY`, devnet only). RPC health: `GET /api/rpc?health`. Paper funding: `settleFunding` in `lib/paper.ts`.
 - Live prices: `app/src/lib/feed.ts` (Phoenix WS `l2Book`/`markPrice`/`candles`). UI is USD-only: size is a USD notional -> `sizeFromUsd` (0.01 SOL lots). Direction colours are long blue / short orange, never green/red; hedge is green.
 
 ## Facts

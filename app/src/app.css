@@ -151,6 +151,8 @@ a { color: var(--hedge); text-underline-offset: 3px; }
 
 /* ---------- Ticket ---------- */
 .ticket { display: flex; flex-direction: column; gap: var(--space-4); }
+.ticket-fields { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.ticket-fields:disabled { opacity: .6; }
 .ticket .hb-seg { display: grid; width: 100%; }
 .ticket .hb-seg button { height: 40px; }
 .fld { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -221,6 +223,14 @@ a { color: var(--hedge); text-underline-offset: 3px; }
 .tag-devnet { font-size: 10px; font-weight: 650; padding: 0 5px; border-radius: 4px; color: var(--devnet); background: var(--devnet-soft); }
 .acct-faucet, .acct-card > .btn-primary { grid-column: 1 / -1; width: 100%; }
 .acct-move { grid-column: 1 / -1; display: flex; gap: 6px; }
+.setup { grid-column: 1 / -1; list-style: none; margin: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; border-radius: 10px; background: var(--surface-sunken); border: 1px solid var(--line); font-size: 13px; }
+.setup li { display: flex; align-items: center; gap: 8px; color: var(--ink); }
+.setup li .ui-icon { color: var(--warn); }
+.setup li.is-done { color: var(--ink-muted); }
+.setup li.is-done .ui-icon { color: var(--hedge); }
+.setup li span { margin-left: auto; font-size: 12px; color: var(--warn); font-weight: 600; }
+.setup li.is-done span { color: var(--hedge); font-weight: 500; }
+.acct-note { grid-column: 1 / -1; margin-top: -4px; }
 
 /* ---------- Positions ---------- */
 .ptable { display: flex; flex-direction: column; font-size: 13px; }

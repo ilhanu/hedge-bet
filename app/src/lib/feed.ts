@@ -57,6 +57,21 @@ export async function fetchCandles(symbol: string, tf: Timeframe, limit = 300, f
   return rows.map(normCandle).filter((c) => c.c > 0).sort((a, b) => a.t - b.t);
 }
 
+export interface MarketStats { mark: number; oracle: number; prevDayMark: number; openInterest: number; dayVolumeUsd: number; fundingPerHour: number; at: number }
+
+/** Phoenix mainnet market stats. fundingPerHour is a fraction (Phoenix reports percent per hour). */
+export async function fetchStats(symbol: string, fetchImpl: typeof fetch = fetch, apiUrl = PHOENIX_REST): Promise<MarketStats> {
+  const r = await fetchImpl(apiUrl + '/v1/markets/stats/latest');
+  if (!r.ok) throw new Error('Phoenix stats ' + r.status);
+  const m = ((await r.json()) as any).markets?.find((x: any) => x.symbol === symbol);
+  if (!m) throw new Error('Phoenix stats: no ' + symbol);
+  return {
+    mark: Number(m.mark_price), oracle: Number(m.oracle_price), prevDayMark: Number(m.prev_day_mark_price),
+    openInterest: Number(m.open_interest), dayVolumeUsd: Number(m.day_volume_usd),
+    fundingPerHour: Number(m.current_funding_rate) / 100, at: Number(m.timestamp_ms),
+  };
+}
+
 export interface FeedOptions {
   symbol: string;
   url?: string;
@@ -85,16 +100,23 @@ export function createFeed(opts: FeedOptions) {
     { channel: 'candles', symbol, timeframe: state.timeframe },
   ];
 
-  async function loadHistory(tf: Timeframe) {
+  const cache = new Map<Timeframe, { at: number; candles: Candle[] }>();
+  async function loadHistory(tf: Timeframe, attempt = 0): Promise<void> {
     const seq = ++historySeq;
+    const hit = cache.get(tf);
+    if (hit && now() - hit.at < 60_000) { set({ candles: hit.candles }); }
     try {
       const hist = await fetchCandles(symbol, tf, 300, fetchImpl);
+      cache.set(tf, { at: now(), candles: hist });
       if (seq !== historySeq || closed) return;
       // Keep live candles that are newer than the snapshot.
       let merged = hist;
       for (const c of state.candles) if (!hist.length || c.t >= hist[hist.length - 1].t) merged = mergeCandle(merged, c);
       set({ candles: merged });
-    } catch { /* the chart shows its own empty state; live candles still arrive */ }
+    } catch {
+      // Rate limited or offline: retry with backoff while this timeframe is still selected.
+      if (attempt < 4 && !closed) setTimeout(() => { if (state.timeframe === tf && seq === historySeq) loadHistory(tf, attempt + 1); }, 1500 * 2 ** attempt);
+    }
   }
 
   function onMessage(data: string) {

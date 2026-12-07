@@ -7,6 +7,7 @@
 import { createDefaultRpcTransport, createSolanaRpcFromTransport } from '@solana/kit';
 
 export const RETRY_PRIMARY_MS = 2 * 60_000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const UNSUPPORTED = new Set([-32600, -32601]);                       // invalid request / method not found
 const PROVIDER_DOWN = new Set([-32401, -32402, -32403, -32429, -32005]); // missing/invalid key, forbidden, rate limited, node behind
 
@@ -38,6 +39,10 @@ export function createFallbackRpc(urls: string[]) {
   const pick = createPicker(urls.length);
   const transport = (async (config: any) => {
     let last: any, err: unknown;
+    // All providers failing at once is usually a burst rate limit: retry the round twice with backoff.
+    for (let round = 0; round < 3; round++) {
+    if (round) await sleep(400 * 2 ** round);
+    last = undefined; err = undefined;
     for (const i of pick.order()) {
       try {
         const body = await transports[i](config);
@@ -48,6 +53,7 @@ export function createFallbackRpc(urls: string[]) {
       } catch (e) { err = e; pick.failed(i); }
     }
     if (last) return last;
+    }
     throw err;
   }) as any;
   return createSolanaRpcFromTransport(transport);
@@ -58,6 +64,9 @@ export function createFallbackFetch(urls: string[]) {
   const pick = createPicker(urls.length);
   return async (_input: unknown, init?: RequestInit): Promise<Response> => {
     let last: Response | undefined, err: unknown;
+    for (let round = 0; round < 3; round++) {
+    if (round) await sleep(400 * 2 ** round);
+    last = undefined; err = undefined;
     for (const i of pick.order()) {
       try {
         const r = await fetch(urls[i], init);
@@ -67,6 +76,8 @@ export function createFallbackFetch(urls: string[]) {
         if (v === 'down') pick.failed(i);
         last = r;
       } catch (e) { err = e; pick.failed(i); }
+    }
+    if (last && last.status !== 429 && last.status < 500) return last;
     }
     if (last) return last;
     throw err;

@@ -1,7 +1,7 @@
 // React bindings for the live Phoenix feed.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { feed } from './chain';
-import { fetchCandles } from './lib/feed.ts';
+import { fetchCandles, fetchStats, type MarketStats } from './lib/feed.ts';
 
 export function useFeed() {
   return useSyncExternalStore(feed.subscribe, feed.get);
@@ -46,4 +46,31 @@ export function useTickDirection(value: number): 'up' | 'down' | null {
     return () => clearTimeout(t);
   }, [value]);
   return state.dir;
+}
+
+/** Phoenix mainnet stats (funding, OI, volume), shared by all components, refreshed every 30s. */
+let stats: MarketStats | null = null;
+const statSubs = new Set<() => void>();
+let statTimer: any = null, statLoadedAt = 0;
+async function loadStats() {
+  if (Date.now() - statLoadedAt < 20_000) return;
+  statLoadedAt = Date.now();
+  try { stats = await fetchStats('SOL'); statSubs.forEach((f) => f()); } catch { statLoadedAt = Date.now() - 10_000; /* retry in ~10s */ }
+}
+// Module-level (stable) subscribe: an inline one would resubscribe, and refetch, on every render.
+function subscribeStats(f: () => void) {
+  statSubs.add(f);
+  if (!statTimer) { loadStats(); statTimer = setInterval(loadStats, 30_000); }
+  return () => { statSubs.delete(f); };
+}
+const getStats = () => stats;
+export function useMarketStats(): MarketStats | null {
+  return useSyncExternalStore(subscribeStats, getStats);
+}
+
+/** ms until the next full hour, when Phoenix settles funding. */
+export function useNextFunding(): number {
+  const [ms, setMs] = useState(() => 3_600_000 - (Date.now() % 3_600_000));
+  useEffect(() => { const t = setInterval(() => setMs(3_600_000 - (Date.now() % 3_600_000)), 1000); return () => clearInterval(t); }, []);
+  return ms;
 }

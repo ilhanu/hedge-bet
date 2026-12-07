@@ -36,15 +36,19 @@ export async function loadMarkets(extra: string[] = []): Promise<Market[]> {
   return [...found, ...more.map((m) => ({ ...m, terms: parseTerms(m.name), poolUsd: 0 }))];
 }
 
-export async function usdcBalance(owner: string): Promise<number> {
+/** Wallet mUSDC. 0 when the token account does not exist yet; null when the RPC failed (unknown, not zero). */
+export async function usdcBalance(owner: string): Promise<number | null> {
+  const ata = pm.usdcAta(owner);
   try {
-    const r = await rpc.getTokenAccountBalance(pm.usdcAta(owner)).send();
+    const r = await rpc.getTokenAccountBalance(ata).send();
     return Number(r.value.amount) / 1e6;
-  } catch { return 0; }
+  } catch {
+    try { const { value } = await rpc.getAccountInfo(ata, { encoding: 'base64' }).send(); return value ? null : 0; } catch { return null; }
+  }
 }
 
-export async function solBalance(owner: string): Promise<number> {
-  try { return Number((await rpc.getBalance(owner as any, { commitment: 'confirmed' }).send()).value) / 1e9; } catch { return 0; }
+export async function solBalance(owner: string): Promise<number | null> {
+  try { return Number((await rpc.getBalance(owner as any, { commitment: 'confirmed' }).send()).value) / 1e9; } catch { return null; }
 }
 
 /** Human-readable reason from simulation logs. */
@@ -64,7 +68,7 @@ export class TxError extends Error {
 }
 
 /** Simulate, sign with the wallet, send, wait for confirmation. Returns the signature. */
-export async function sendIxs(c: Connected, ixs: Instruction[], units = 1_200_000, onStage?: (s: string) => void): Promise<string> {
+export async function sendIxs(c: Connected, ixs: Instruction[], units = 1_200_000, onStage?: (s: string, sig?: string) => void): Promise<string> {
   const owner = c.account.address;
   const { value: bh } = await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
   const tx = compileTransaction(buildMessage(owner, bh, [...computeBudget(units, PRIORITY_MICROLAMPORTS), ...ixs]));
@@ -77,7 +81,7 @@ export async function sendIxs(c: Connected, ixs: Instruction[], units = 1_200_00
   const signed = await signTransaction(c, wire);
   onStage?.('sending');
   const sig = await rpc.sendTransaction(b64(signed) as any, { encoding: 'base64', skipPreflight: true, maxRetries: 0n }).send();
-  onStage?.('confirming');
+  onStage?.('confirming', sig);
   for (;;) {
     const st = (await rpc.getSignatureStatuses([sig]).send()).value[0];
     if (st?.err) throw new TxError('Transaction failed on chain: ' + JSON.stringify(st.err));
@@ -100,6 +104,30 @@ export async function activatePhoenix(c: Connected): Promise<string> {
   return r.signature;
 }
 
+export interface TestFunds { usdc: number; sol: number; sigs: string[]; problems: string[] }
+
+/**
+ * Devnet onboarding in one click: 1,000 mUSDC from the pm-AMM faucet, then our /api/drip for devnet SOL
+ * (fees + token accounts; the pm-AMM faucet has no SOL) and mUSDC if the faucet refused.
+ */
+export async function getTestFunds(owner: string, need: { usdc: boolean; sol: boolean }): Promise<TestFunds> {
+  const out: TestFunds = { usdc: 0, sol: 0, sigs: [], problems: [] };
+  let faucetFailed = false;
+  if (need.usdc) {
+    try { const sig = await faucet(owner); out.usdc += 1000; if (sig) out.sigs.push(sig); }
+    catch (e) { faucetFailed = true; out.problems.push(String((e as Error).message).replace(/^Faucet failed: /, 'pm-AMM faucet: ')); }
+  }
+  if (need.sol || faucetFailed) {
+    try {
+      const r = await fetch('/api/drip', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ wallet: owner, usdc: faucetFailed }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.ok) { out.sol += j.sol ?? 0; out.usdc += j.usdc ?? 0; if (j.signature) out.sigs.push(j.signature); }
+      else out.problems.push(j.error ?? 'Test funds unavailable (' + r.status + ').');
+    } catch { out.problems.push('Test funds service unreachable.'); }
+  }
+  return out;
+}
+
 /** Devnet faucet: 1,000 mUSDC to the wallet. */
 export async function faucet(owner: string): Promise<string> {
   const r = await fetch(FAUCET_URL + '/api/faucet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ wallet: owner }) });
@@ -117,7 +145,7 @@ export const savePaper = (owner: string, a: PaperAccount) => localStorage.setIte
  * Devnet: the hedge is a real devnet swap; the perp is simulated and only recorded after the
  * swap confirms, so a failed hedge never leaves a dangling perp.
  */
-export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: string) => void): Promise<{ sig: string | null; child?: number }> {
+export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: string, sig?: string) => void): Promise<{ sig: string | null; child?: number }> {
   const owner = c.account.address;
   if (!PAPER_PERPS) {
     const { ixs, child } = await openInstructions(phx, pm, owner, plan);

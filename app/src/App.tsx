@@ -10,13 +10,13 @@ import { PayoffChart } from './PayoffChart';
 import { PaperHistory, PaperOpen } from './PaperPositions';
 import { Holdings, PhoenixOpen, holdingsOf, saveLink, loadLinks } from './Positions';
 import { Icon, Spinner, Toaster, toast } from './ui';
-import { useFeed, useFeedLifecycle } from './market';
+import { useFeed, useFeedLifecycle, useMarketStats } from './market';
 import type { Executable, Market } from './lib/plan.ts';
 import type { TraderInfo } from './lib/phoenix.ts';
-import { liquidate, open as openPositions, type PaperAccount } from './lib/paper.ts';
-import { activatePhoenix, faucet, feed, loadMarkets, loadPaper, phx, pm, rpc, savePaper, sendIxs, solBalance, usdcBalance } from './chain';
-import { autoConnect, connect, disconnect, lastWalletName, onAccountChange, walletError, watchWallets, type Connected } from './wallet';
-import { EXPLORER, PAPER_PERPS } from './config';
+import { equityPnl, liquidate, open as openPositions, settleFunding, type PaperAccount } from './lib/paper.ts';
+import { activatePhoenix, getTestFunds, feed, loadMarkets, loadPaper, phx, pm, rpc, savePaper, sendIxs, solBalance, usdcBalance } from './chain';
+import { autoConnect, connect, disconnect, isRejection, lastWalletName, onAccountChange, walletError, watchWallets, type Connected } from './wallet';
+import { EXPLORER, PAPER_PERPS, SOL_FAUCET_URL } from './config';
 
 type Balances = Record<string, { yes: number; no: number }>;
 
@@ -24,6 +24,7 @@ export function App() {
   useFeedLifecycle();
   const f = useFeed();
   const mark = f.mark || f.mid;
+  const stats = useMarketStats();
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [modal, setModal] = useState(false);
   const [conn, setConn] = useState<Connected | null>(null);
@@ -44,6 +45,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const owner = conn?.account.address;
   const tried = useRef(false);
+  const lastOwner = useRef<string | undefined>(undefined);
 
   // Wallets: discover, silently restore the last one, follow account switches inside the wallet.
   useEffect(() => watchWallets(setWallets), []);
@@ -69,15 +71,26 @@ export function App() {
   // Account balances every 15s and after every action.
   const refreshAccount = useCallback(async () => {
     if (!owner) { setUsdc(null); setSol(null); setBalances({}); setPaper(null); setTrader(null); return; }
+    if (lastOwner.current !== owner) { lastOwner.current = owner; setUsdc(null); setSol(null); }
     if (PAPER_PERPS) setPaper(loadPaper(owner));
-    try {
-      const [u, s, b] = await Promise.all([usdcBalance(owner), solBalance(owner), pm.balances(owner, markets)]);
-      setUsdc(u); setSol(s); setBalances(b); setRpcOk(true);
-      if (!PAPER_PERPS) setTrader(await phx.trader(owner));
-    } catch { setRpcOk(false); }
+    // Each read stands alone: one failing call must not blank the others. null = RPC hiccup, keep the last value.
+    const [u, s, b] = await Promise.allSettled([usdcBalance(owner), solBalance(owner), pm.balances(owner, markets)]);
+    if (u.status === 'fulfilled' && u.value !== null) setUsdc(u.value);
+    if (s.status === 'fulfilled' && s.value !== null) setSol(s.value);
+    if (b.status === 'fulfilled') setBalances(b.value);
+    else console.warn('hedge token balances unavailable', b.reason);
+    setRpcOk(u.status === 'fulfilled' && u.value !== null);
+    if (!PAPER_PERPS) { try { setTrader(await phx.trader(owner)); } catch { setRpcOk(false); } }
   }, [owner, markets]);
   useEffect(() => { refreshAccount(); const t = setInterval(refreshAccount, 15_000); return () => clearInterval(t); }, [refreshAccount]);
   useEffect(() => { rpc.getSlot().send().then(() => setRpcOk((v) => v ?? true)).catch(() => setRpcOk(false)); }, []);
+
+  // Paper funding: settled hourly at Phoenix's live mainnet funding rate.
+  useEffect(() => {
+    if (!owner || !PAPER_PERPS || !stats) return;
+    const a = loadPaper(owner), s = settleFunding(a, stats.fundingPerHour, mark || stats.mark);
+    if (s !== a) { savePaper(owner, s); setPaper(s); }
+  }, [stats?.at, owner]);
 
   // Paper liquidations follow the live mark.
   useEffect(() => {
@@ -108,18 +121,20 @@ export function App() {
     toast({ tone: 'success', title, href: sig ? EXPLORER(sig) : undefined });
     refreshAccount(); refreshMarkets();
   };
-  const fail = (msg: string) => toast({ tone: 'error', title: /cancel|reject/i.test(msg) ? 'Cancelled' : 'Action failed', body: walletError({ message: msg }) });
+  const fail = (msg: string) => isRejection({ message: msg })
+    ? toast({ tone: 'info', title: 'Cancelled', body: 'Nothing was sent. You rejected the request in your wallet.' })
+    : toast({ tone: 'error', title: 'Action failed', body: /\b429\b|rate.?limit|too many requests/i.test(msg) ? 'The Solana devnet RPC is busy right now. Nothing was lost; try again in a few seconds.' : msg || 'Unknown error' });
 
   async function getTestUsdc() {
     if (!owner) return;
     setFaucetBusy(true);
     try {
-      const sig = await faucet(owner);
-      toast({ tone: 'success', title: '1,000 test USDC on its way', href: sig ? EXPLORER(sig) : undefined });
-      setTimeout(refreshAccount, 2500);
-    } catch (e) {
-      const m = (e as Error).message;
-      toast({ tone: 'error', title: 'Faucet unavailable', body: /rate|limit|wait|429|cooldown/i.test(m) ? 'The faucet gives 1,000 test USDC per wallet per hour. Try again later.' : m });
+      const r = await getTestFunds(owner, { usdc: (usdc ?? 0) < 50, sol: (sol ?? 0) < 0.02 });
+      const got = [r.usdc ? usd(r.usdc, 0) + ' test USDC' : '', r.sol ? r.sol + ' devnet SOL' : ''].filter(Boolean).join(' + ');
+      if (got) toast({ tone: 'success', title: 'Sent ' + got, body: r.problems.length ? r.problems.join(' ') : 'Balances update in a few seconds.', href: r.sigs[0] ? EXPLORER(r.sigs[0]) : undefined });
+      else if (r.problems.length) toast({ tone: 'error', title: 'Could not get test funds', body: r.problems.join(' ') + ((sol ?? 0) < 0.006 ? ' Devnet SOL is also available at faucet.solana.com.' : ''), href: (sol ?? 0) < 0.006 ? SOL_FAUCET_URL : undefined, hrefLabel: 'Open Solana faucet' });
+      else toast({ tone: 'info', title: 'You already have enough test funds' });
+      setTimeout(refreshAccount, 2500); setTimeout(refreshAccount, 8000);
     } finally { setFaucetBusy(false); }
   }
 
@@ -135,11 +150,13 @@ export function App() {
     } catch (e) { fail((e as Error).message); } finally { setBusy(false); }
   }
 
+  const usdcOk = (usdc ?? 0) >= 10, solOk = (sol ?? 1) >= 0.006;
+  const needsSetup = PAPER_PERPS && usdc !== null && sol !== null && (!usdcOk || !solOk);
   const margin = PAPER_PERPS ? paper?.balance ?? 0 : trader?.collateral ?? 0;
   const openCount = PAPER_PERPS ? (paper ? openPositions(paper).length : 0) : trader?.children.filter((c) => c.size !== 0).length ?? 0;
   const tokenCount = holdingsOf(markets, balances).length;
   const overlays = plan ? { entry: plan.perp.avgPrice, liquidation: plan.perp.liquidation, strike: plan.hedge?.strike, paysBelow: plan.perp.side === 'long' } : {};
-  const equity = paper && mark ? paper.balance + openPositions(paper).reduce((a, p) => a + p.margin + (mark - p.entry) * p.size * (p.side === 'long' ? 1 : -1), 0) : null;
+  const equity = paper && mark ? paper.balance + openPositions(paper).reduce((a, p) => a + p.margin + equityPnl(p, mark), 0) : null;
 
   return (
     <div className="shell">
@@ -181,7 +198,7 @@ export function App() {
                 {!restoring && <button className="btn btn-primary" onClick={() => setModal(true)}><Icon name="wallet" size={16} /> Connect wallet</button>}
               </div>
             ) : posTab === 'open' ? (
-              PAPER_PERPS ? (paper && <PaperOpen conn={conn} account={paper} markets={markets} balances={balances} mark={mark} onDone={done} onError={fail} />)
+              PAPER_PERPS ? (paper && <PaperOpen conn={conn} account={paper} markets={markets} balances={balances} mark={mark} fundingPerHour={stats?.fundingPerHour ?? null} onDone={done} onError={fail} />)
                 : <PhoenixOpen conn={conn} children={trader?.children ?? []} markets={markets} balances={balances} mark={mark} onDone={done} onError={fail} />
             ) : posTab === 'history' && paper ? <PaperHistory account={paper} />
               : <Holdings conn={conn} markets={markets} balances={balances} onDone={done} onError={fail} />}
@@ -195,7 +212,17 @@ export function App() {
                 <>
                   <div className="stat"><span>Paper margin</span><b className="num">{paper ? usd(paper.balance) : '—'}</b></div>
                   <div className="stat"><span>Wallet USDC <small className="tag-devnet">devnet</small></span><b className="num">{usdc === null ? <Spinner /> : usd(usdc)}</b></div>
-                  <button className="btn btn-sm btn-ghost acct-faucet" onClick={getTestUsdc} disabled={faucetBusy}>{faucetBusy ? <Spinner /> : <Icon name="drop" size={14} />} Get 1,000 test USDC</button>
+                  {needsSetup && (
+                    <ol className="setup" aria-label="Get ready to trade">
+                      <li className="is-done"><Icon name="check" size={14} /> Wallet connected</li>
+                      <li className={usdcOk ? 'is-done' : ''}><Icon name={usdcOk ? 'check' : 'drop'} size={14} /> Test USDC for hedges <span>{usdcOk ? 'ready' : 'needed'}</span></li>
+                      <li className={solOk ? 'is-done' : ''}><Icon name={solOk ? 'check' : 'drop'} size={14} /> Devnet SOL for network fees <span>{solOk ? 'ready' : 'needed'}</span></li>
+                    </ol>
+                  )}
+                  <button className={'btn acct-faucet ' + (needsSetup ? 'btn-primary' : 'btn-sm btn-ghost')} onClick={getTestUsdc} disabled={faucetBusy}>
+                    {faucetBusy ? <Spinner /> : <Icon name="drop" size={14} />} {faucetBusy ? 'Sending test funds…' : needsSetup ? 'Get free test funds' : 'Top up test funds'}
+                  </button>
+                  {needsSetup && <p className="fine acct-note">One click: 1,000 test USDC from the pm-AMM faucet plus a little devnet SOL for fees. Devnet only, no real value.</p>}
                 </>
               ) : trader && (
                 <>
@@ -212,7 +239,7 @@ export function App() {
               )}
             </section>
           )}
-          <Trade markets={markets} conn={conn} margin={margin} usdc={usdc ?? 0} sol={sol} onDone={done} onError={fail} onConnect={() => setModal(true)}
+          <Trade markets={markets} conn={conn} margin={margin} usdc={usdc} sol={sol} onDone={done} onError={fail} onConnect={() => setModal(true)}
             onFaucet={getTestUsdc} faucetBusy={faucetBusy} onPlan={setPlan} />
         </aside>
       </main>

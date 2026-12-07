@@ -125,12 +125,17 @@ export function createPmAmm({ sdk, web3, spl, connection, collateralMint = USDC_
 
     /** Owner balances of YES / NO tokens (raw), keyed by market address. */
     async balances(owner: string, markets: HedgeMarket[]): Promise<Record<string, { yes: number; no: number }>> {
-      const o = pk(owner);
-      const atas = markets.flatMap((m) => [m.yesMint, m.noMint].map((x) => spl.getAssociatedTokenAddressSync(pk(x), o)));
-      const infos = atas.length ? await connection.getMultipleAccountsInfo(atas) : [];
-      const amt = (info: any) => (info && info.data.length >= 72 ? Number(Buffer.from(info.data).readBigUInt64LE(64)) : 0);
+      // One getTokenAccountsByOwner call instead of probing two ATAs per market (hundreds of markets).
+      const { value } = await connection.getTokenAccountsByOwner(pk(owner), { programId: spl.TOKEN_PROGRAM_ID });
+      const held = new Map<string, number>();
+      for (const { account } of value) {
+        const d = Buffer.from(account.data);
+        if (d.length < 72) continue;
+        const mintKey = new web3.PublicKey(d.subarray(0, 32)).toBase58();
+        held.set(mintKey, (held.get(mintKey) ?? 0) + Number(d.readBigUInt64LE(64)));
+      }
       const out: Record<string, { yes: number; no: number }> = {};
-      markets.forEach((m, i) => { out[m.address] = { yes: amt(infos[2 * i]), no: amt(infos[2 * i + 1]) }; });
+      for (const m of markets) out[m.address] = { yes: held.get(String(m.yesMint)) ?? 0, no: held.get(String(m.noMint)) ?? 0 };
       return out;
     },
 

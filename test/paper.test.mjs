@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyAccount, openPaper, closePaper, liquidate, open, START_BALANCE } from '../app/src/lib/paper.ts';
+import { emptyAccount, openPaper, closePaper, liquidate, open, settleFunding, effectiveLiquidation, equityPnl, HOUR_MS, START_BALANCE } from '../app/src/lib/paper.ts';
 import { eligible } from '../app/src/lib/plan.ts';
 
 const book = { bids: [{ price: 99, size: 10 }], asks: [{ price: 101, size: 10 }] };
@@ -38,4 +38,29 @@ test('eligible: needs terms, liquidity, time left and an adverse strike', () => 
   // a small or soon-expiring pool ranks after a deep one with an hour left
   const ranked = eligible([mk('x', 'below', 96, 1200, 2000), mk('y', 'below', 96, 7200, 60), mk('z', 'below', 96, 5400, 900)], 'long', 100, now);
   assert.deepEqual(ranked.map((m) => m.address), ['z', 'x', 'y']);
+});
+
+test('paper: hourly funding like Phoenix: longs pay positive rates, shorts receive; moves liquidation and close PnL', () => {
+  const t0 = 10 * HOUR_MS + 1000; // mid-hour
+  let a = openPaper(emptyAccount(), pos, t0);
+  a = openPaper(a, { ...pos, side: 'short', liquidation: 111 }, t0);
+  assert.equal(settleFunding(a, 0.0001, 100, t0 + 60_000), a, 'no full hour yet');
+  a = settleFunding(a, 0.0001, 100, 12 * HOUR_MS + 5); // two hour boundaries passed
+  const [l, s] = a.positions;
+  assert.ok(Math.abs(l.funding - 0.02) < 1e-12 && Math.abs(s.funding + 0.02) < 1e-12);
+  assert.equal(l.fundingAt, 12 * HOUR_MS);
+  assert.equal(settleFunding(a, 0.0001, 100, 12 * HOUR_MS + 999), a, 'same hour settles once');
+  assert.ok(Math.abs(effectiveLiquidation(l) - 91.02) < 1e-9);
+  assert.ok(Math.abs(equityPnl(l, 101) + 0.02) < 1e-12);
+  const closed = closePaper(a, l.id, book, 0, 13 * HOUR_MS);
+  assert.ok(Math.abs(closed.positions[0].pnl - (-2 - 0.05 - 0.02)) < 1e-9);
+});
+
+test('eligible: prefers a meaningful strike between entry and liquidation, closest to liquidation', () => {
+  const now = 1_000_000;
+  const mk = (address, kind, strike, endIn) => ({ address, terms: { kind, strike }, endTs: now + endIn, poolUsd: 1000, resolved: false });
+  const ms = [mk('near', 'below', 99.5, 7200), mk('mid', 'below', 92, 7200), mk('liqish', 'below', 85, 7200), mk('past', 'below', 70, 7200)];
+  assert.deepEqual(eligible(ms, 'long', 100, now, 80).map((m) => m.address), ['liqish', 'mid', 'past', 'near']);
+  const ss = [mk('s1', 'above', 100.5, 7200), mk('s2', 'above', 110, 7200), mk('s3', 'above', 118, 7200)];
+  assert.deepEqual(eligible(ss, 'short', 100, now, 120).map((m) => m.address), ['s3', 's2', 's1']);
 });
