@@ -1,5 +1,5 @@
-// Turns user inputs + live venue state into a concrete plan. The perp always works; the hedge is
-// added when an open market with clear terms and enough liquidity fits the trade.
+// Turns user inputs + live venue state into a concrete plan. A hedge needs an open market with
+// clear terms that can actually quote the requested cover.
 import { coverageTarget, hedgeOutcome, liquidationEstimate, solveAmountIn, walkBook, type Plan, type Side } from './hedge.ts';
 import type { PmAmm } from './pmamm.ts';
 import type { Phoenix } from './phoenix.ts';
@@ -20,19 +20,16 @@ export class PlanError extends Error {
   constructor(code: string, message: string) { super(message); this.code = code; }
 }
 
-/**
- * Open markets with clear terms and liquidity whose strike protects this side. Markets with a decent
- * pool and at least an hour left come first; within that, nearest expiry, then strike nearest entry.
- */
 /** A strike this close to entry protects almost nothing; rank it after meaningful ones. */
 export const MIN_STRIKE_DISTANCE = 0.02;
 /** Preferred protection horizon: long enough to matter, short enough to stay cheap. */
 export const HORIZON_MIN = 12 * 3600, HORIZON_MAX = 21 * 86400;
+export const MAX_SUGGESTIONS = 30;
 
 /**
- * Hedge markets for a trade, best first: liquid with time left, then a meaningful strike (at least 2% from
- * entry and, when the liquidation price is known, not past it: a hedge that pays just before liquidation
- * protects the most), then nearest expiry, then the strike closest to liquidation (or entry).
+ * Rank eligible markets by pool depth and time left, strike between entry and liquidation, plausible
+ * implied chance, preferred expiry horizon, proximity to liquidation, then nearer expiry within a bucket.
+ * The first quotable market is a suggestion, not a cheapest-premium guarantee.
  */
 export function eligible(markets: Market[], side: Side, entry: number, now = Date.now() / 1000, liquidation?: number): Market[] {
   const good = (m: Market) => (m.poolUsd >= GOOD_POOL_USD && m.endTs - now >= GOOD_TIME_LEFT ? 0 : 1);
@@ -72,20 +69,33 @@ export async function makePlan(phx: Phoenix, pm: PmAmm, markets: Market[], input
 
   if (input.hedgePct <= 0) return none(null);
   const list = eligible(markets, input.side, fill.avgPrice, Date.now() / 1000, perp.liquidation);
-  const market = chosen ? list.find((m) => m.address === chosen) : list[0];
-  if (chosen && !market) return none('The reviewed hedge is no longer available. Choose another market or turn protection off.');
-  if (!market) return none('No open hedge market fits this trade right now. You can still trade the perp on its own.');
-  const { kind, strike } = market.terms!;
-  const outcome = hedgeOutcome(input.side, fill.avgPrice, strike, kind)!;
-  const target = coverageTarget(input.size, fill.avgPrice, strike, input.hedgePct);
-  const amountIn = solveAmountIn((x) => pm.quoteBuy(market, outcome, x), Math.ceil(target * 1e6), Math.min(MAX_PREMIUM, market.poolUsd * 1e6));
-  if (amountIn === null || amountIn === 0) return none('This market (pool $' + market.poolUsd.toFixed(0) + ') cannot provide that much cover. Lower the hedge % or the size.');
-  const out = pm.quoteBuy(market, outcome, amountIn);
-  const minOut = pm.minOut(out, input.slippageBps);
-  return {
-    perp, market, amountIn, minOut, note: null,
-    hedge: { outcome, kind, strike, endTs: market.endTs, premium: amountIn / 1e6, tokens: out / 1e6, minTokens: minOut / 1e6, target },
-  };
+  const candidates = chosen ? list.filter((m) => m.address === chosen) : list.slice(0, MAX_SUGGESTIONS);
+  if (!candidates.length) return none(chosen
+    ? 'The reviewed hedge is no longer available. Choose another market or turn cover off.'
+    : 'No matching market. Turn cover off to trade the perp alone.');
+  for (const market of candidates) {
+    const { kind, strike } = market.terms!;
+    const outcome = hedgeOutcome(input.side, fill.avgPrice, strike, kind)!;
+    const target = coverageTarget(input.size, fill.avgPrice, strike, input.hedgePct);
+    const targetOut = Math.ceil(target * 1e6);
+    try {
+      const amountIn = solveAmountIn((x) => pm.quoteBuy(market, outcome, x), targetOut, Math.min(MAX_PREMIUM, Math.floor(market.poolUsd * 1e6)));
+      if (!amountIn) continue;
+      const out = pm.quoteBuy(market, outcome, amountIn);
+      if (!Number.isSafeInteger(out) || out < targetOut) continue;
+      const minOut = pm.minOut(out, input.slippageBps);
+      if (!Number.isSafeInteger(minOut) || minOut <= 0 || minOut > out) continue;
+      return {
+        perp, market, amountIn, minOut, note: null,
+        hedge: { outcome, kind, strike, endTs: market.endTs, premium: amountIn / 1e6, tokens: out / 1e6, minTokens: minOut / 1e6, target },
+      };
+    } catch {
+      // An unsupported or unquotable pool shouldn't block a different eligible suggestion.
+    }
+  }
+  return none(chosen
+    ? 'This market cannot quote that much cover. Try a different market or lower the cover or size.'
+    : 'No suggested market can quote that much cover. Lower the cover or size.');
 }
 
 /** Mainnet: instructions for the atomic open, perp leg first, optional hedge leg second. */

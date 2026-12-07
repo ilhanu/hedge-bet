@@ -22,6 +22,22 @@ try {
     await page.getByRole('button',{name:'Quick start'}).click();
     await page.getByRole('button',{name:'Skip guide'}).click();
     console.log(width+': guide, persistence, footer replay, exits and width passed');
+    if (width === 1280 && process.env.LIVE_QUOTES) {
+      if (process.env.EXPECT_BUILD) assert.ok((await page.locator('.sbar-end').textContent()).includes(process.env.EXPECT_BUILD), 'Unexpected deployment build');
+      const ticket = page.getByRole('region', {name:'Order ticket'});
+      const size = ticket.getByRole('textbox', {name:'Position size'});
+      const total = ticket.locator('.kpi').filter({ hasText: 'You put in' }).locator('.kpi-v');
+      const protection = ticket.locator('.kpi').filter({ hasText: 'Protection' }).locator('.kpi-s');
+      await ticket.getByRole('radio', {name:'Short', exact:true}).click();
+      await protection.filter({ hasText: /if SOL >/ }).waitFor({ timeout: 45_000 });
+      await page.waitForFunction(() => Number(document.querySelector('.kpi-v')?.textContent?.replace(/[^0-9.]/g, '')) > 0);
+      const small = Number((await total.textContent()).replace(/[^0-9.]/g, ''));
+      await size.fill('250');
+      await page.waitForFunction(value => Number(document.querySelector('.kpi-v')?.textContent?.replace(/[^0-9.]/g, '')) > value * 1.5, small);
+      await ticket.getByText('Compare expiry scenarios').click();
+      assert.equal(await ticket.getByRole('columnheader', {name:'Protected', exact:true}).isVisible(), true);
+      console.log('Live SOL/USD short: a rising-price hedge and responsive trade totals verified');
+    }
     await page.close();
   }
 } finally { await browser.close(); }

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DS } from './ds';
 import { usd, usdCompact, price, dateTime, signedUsd, pct } from './format';
-import { makePlan, PlanError, eligible, type Executable, type Market } from './lib/plan.ts';
+import { makePlan, PlanError, eligible, MAX_SUGGESTIONS, type Executable, type Market } from './lib/plan.ts';
 import { hedgeOutcome, sizeFromUsd, upfront, type Side } from './lib/hedge.ts';
 import { checkTriggers } from './lib/paper.ts';
 import { executeOpen, phx, pm } from './chain';
@@ -81,9 +81,13 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
   useEffect(() => { if (stage) return; const t = setInterval(refresh, f.status === 'live' ? 2_500 : 10_000); return () => clearInterval(t); }, [key, f.status, stage, sizeError, markets]);
   useEffect(() => { onPlan(plan); }, [plan]);
 
-  const choices = useMemo(() => (plan ? eligible(markets, side, plan.perp.avgPrice, Date.now() / 1000, plan.perp.liquidation).slice(0, 30) : []), [markets, side, plan?.perp.avgPrice, plan?.perp.liquidation]);
   const selected = plan?.market?.address ?? '';
-  const visibleChoices = (showAll ? choices : choices.slice(0, 4).concat(choices.slice(4).filter((m) => m.address === selected))).length ? (showAll ? choices : choices.slice(0, 4).concat(choices.slice(4).filter((m) => m.address === selected))) : choices.slice(0, 1);
+  const choices = useMemo(() => {
+    if (!plan) return [];
+    const ranked = eligible(markets, side, plan.perp.avgPrice, Date.now() / 1000, plan.perp.liquidation);
+    return ranked.slice(0, MAX_SUGGESTIONS).concat(ranked.slice(MAX_SUGGESTIONS).filter((m) => m.address === selected));
+  }, [markets, side, plan?.perp.avgPrice, plan?.perp.liquidation, selected]);
+  const visibleChoices = showAll ? choices : choices.slice(0, 4).concat(choices.slice(4).filter((m) => m.address === selected));
   const needMargin = plan ? Math.max(0, plan.perp.margin + plan.perp.fee - margin) : 0;
   const needUsdc = plan?.hedge && usdc !== null ? Math.max(0, plan.hedge.premium - usdc) : 0;
   // A hedge creates YES/NO token accounts (~0.002 SOL rent each) and pays the fee: block below 0.006 SOL.
@@ -160,21 +164,21 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
         <div className="fld">
           <div className="fld-head"><span className="fld-label" id="mkt-label">Hedge market</span></div>
           {choices.length === 0 ? (
-            <p className="msg"><Icon name="info" size={14} /> {plan ? 'No matching market. Turn cover off to trade the perp alone.' : 'Loading hedge markets…'}</p>
+            !plan && <p className="msg"><Icon name="info" size={14} /> Loading hedge markets…</p>
           ) : (
             <div className="hm-list" role="radiogroup" aria-labelledby="mkt-label">
-              {(pickOpen ? visibleChoices : visibleChoices.filter((m) => m.address === selected).slice(0, 1)).map((m, i) => {
+              {(pickOpen ? visibleChoices : visibleChoices.filter((m) => m.address === selected)).map((m) => {
                 const c = plan ? payChance(m, side, plan.perp.avgPrice) : null;
                 const on = m.address === selected;
                 return (
                   <button key={m.address} type="button" role="radio" aria-checked={on} className={'hm' + (on ? ' is-on' : '')} onClick={() => { if (pickOpen) { setChosen(m.address); setPickOpen(false); setShowAll(false); } else setPickOpen(true); }}>
-                    <span className="hm-main"><b>{paysLabel(side, m.terms!.strike)}</b>{m.address === choices[0]?.address ? <span className="hm-tag">Suggested</span> : null}</span>
+                    <span className="hm-main"><b>{paysLabel(side, m.terms!.strike)}</b>{on && !chosen && <span className="hm-tag">Suggested</span>}</span>
                     <span className="hm-meta">{dateTime(m.endTs)}{pickOpen && <> · pool {usdCompact(m.poolUsd)}</>}</span>
                     <span className="hm-chance" title="Market-implied chance that this hedge pays"><b>{chanceText(c)}</b><small>chance</small></span>
                   </button>
                 );
               })}
-              {!pickOpen && choices.length > 1 && <button type="button" className="hm-more" onClick={() => setPickOpen(true)}>Change market</button>}
+              {!pickOpen && (choices.length > 1 || !selected) && <button type="button" className="hm-more" onClick={() => setPickOpen(true)}>Change market</button>}
               {pickOpen && choices.length > 4 && <button type="button" className="hm-more" onClick={() => setShowAll((v) => !v)}>{showAll ? 'Show fewer' : 'Show all ' + choices.length + ' markets'}</button>}
               {pickOpen && <button type="button" className="hm-more is-muted" onClick={() => { setPickOpen(false); setShowAll(false); }}>Done</button>}
             </div>

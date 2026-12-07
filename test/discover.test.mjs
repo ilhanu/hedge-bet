@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTerms } from '../app/src/lib/discover.ts';
 import { hedgeOutcome, outcomePays } from '../app/src/lib/hedge.ts';
+import { makePlan } from '../app/src/lib/plan.ts';
 
 test('parseTerms: real devnet/mainnet SOL market names', () => {
   const ok = {
@@ -29,11 +30,42 @@ test('hedge side and payout for "above" markets', () => {
   assert.equal(outcomePays('below', 'yes', 58, 57), true);
 });
 
+const phx = {
+  market: async () => ({ active: true, maxLeverage: 10, takerFee: 0.00035, maintenanceShare: 0.5 }),
+  book: async () => ({ bids: [{ price: 61, size: 10 }], asks: [{ price: 61.01, size: 10 }] }),
+};
+const input = { side: 'short', size: 1, leverage: 3, hedgePct: 50, slippageBps: 100 };
+const shortMarket = (address, strike) => ({
+  address, terms: { kind: 'above', strike }, poolUsd: 1000, endTs: Date.now() / 1000 + 86400, priceYes: 0.2,
+});
+
 test('re-quote must not silently substitute another market for a reviewed short hedge', async () => {
-  const { makePlan } = await import('../app/src/lib/plan.ts');
-  const phx = { market: async () => ({ active: true, maxLeverage: 10, takerFee: 0.00035, maintenanceShare: 0.5 }), book: async () => ({ bids: [{ price: 61, size: 10 }], asks: [{ price: 61.01, size: 10 }] }) };
-  const market = { address: 'replacement', terms: { kind: 'above', strike: 67 }, poolUsd: 1000, endTs: Date.now()/1000 + 86400, priceYes: 0.2 };
-  const p = await makePlan(phx, {}, [market], { side: 'short', size: 1, leverage: 3, hedgePct: 50, slippageBps: 100 }, 'reviewed');
+  const p = await makePlan(phx, {}, [shortMarket('replacement', 67)], input, 'reviewed');
   assert.equal(p.market, null);
   assert.match(p.note, /reviewed hedge/);
+});
+
+test('suggestion skips pools that cannot fill the requested cover, without replacing an explicit choice', async () => {
+  const markets = [shortMarket('broken', 71), shortMarket('thin', 69), shortMarket('viable', 67)];
+  const tried = new Set();
+  const pm = {
+    quoteBuy: (m, outcome, amount) => {
+      tried.add(m.address);
+      assert.equal(outcome, 'yes');
+      if (m.address === 'broken') throw new Error('Unsupported pool');
+      return m.address === 'thin' ? Math.min(amount, 1_000_000) : amount * 4;
+    },
+    minOut: (out, slippage) => Math.floor(out * (1 - slippage / 10_000)),
+  };
+  const p = await makePlan(phx, pm, markets, input);
+  assert.deepEqual([...tried], ['broken', 'thin', 'viable']);
+  assert.equal(p.market.address, 'viable');
+  assert.equal(p.hedge.outcome, 'yes');
+  assert.equal(p.hedge.target, 3);
+  assert.equal(p.hedge.premium, 0.75);
+  tried.clear();
+  const reviewed = await makePlan(phx, pm, markets, input, 'thin');
+  assert.deepEqual([...tried], ['thin']);
+  assert.equal(reviewed.hedge, null);
+  assert.match(reviewed.note, /cannot quote/);
 });

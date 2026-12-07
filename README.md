@@ -1,18 +1,23 @@
 # Hedge Bet
 
-Trade SOL perps on [Phoenix](https://phoenix.trade) with built-in downside protection from a
-[pm-AMM](https://predict-pm-amm.dev) outcome market, in **one atomic Solana transaction**.
+Trade SOL/USD perps with optional protection from existing
+[pm-AMM](https://predict-pm-amm.dev) outcome markets.
+
+- **Devnet demo (default):** perps are simulated against the live [Phoenix](https://phoenix.trade) mainnet
+  order book. Hedges are signed devnet swaps using test USDC (mUSDC). The paper perp is recorded after the hedge confirms.
+- **Mainnet build:** a Phoenix IOC perp and the optional pm-AMM hedge execute in one atomic Solana transaction.
 
 - **Long** SOL perp + **YES** on "SOL below $K at T" (K under entry)
 - **Short** SOL perp + **NO** on "SOL below $K at T" (K over entry)
 
 The hedge pays 1 USDC per token if SOL finishes past the strike at expiry, offsetting the perp loss.
-Either both legs execute or neither does: the Phoenix order is an IOC whose minimum fill is the full
+On mainnet, either both legs execute or neither does: the Phoenix order is an IOC whose minimum fill is the full
 size, and the pm-AMM swap carries a minimum output. If either check fails, the whole transaction reverts.
 
 ## Architecture
 
-No backend, no database, no custody. Everything runs in the browser and every action is a transaction the user signs.
+The browser runs the paper engine and builds wallet-signed trades. Serverless endpoints proxy RPC, cache market scans
+and optionally provide devnet test funds. No database or custody of user funds.
 
 ```
 app/                 Vite + React static app
@@ -24,7 +29,8 @@ app/                 Vite + React static app
   src/lib/feed.ts    live Phoenix WebSocket feed: L2 book, mark price, candles (reconnect + REST history)
   src/lib/paper.ts   devnet paper perps at live Phoenix prices
   src/chain.ts       simulate -> sign (Wallet Standard) -> send -> confirm; phx.book() prefers the live WS book
-  public/markets.json reviewed market catalog (checked against chain at load)
+  src/lib/discover.ts discovers existing markets on-chain and parses SOL strikes
+  api/               RPC proxy, cached market scan, devnet test funds
 ops/                 operator scripts: create/seed, list, resolve markets
 test/                unit tests; test/fork = Surfpool mainnet-fork end-to-end
 ```
@@ -44,7 +50,7 @@ After expiry the hedge is claimed separately.
 npm install && npm --prefix app install
 npm test                     # unit tests
 npm run test:fork            # mainnet-fork e2e (needs surfpool on PATH)
-VITE_MARKET_AUTHORITY=<operator pubkey> VITE_RPC_URL=<mainnet rpc> npm run dev
+npm run dev                  # default devnet demo
 npm run build                # static site in app/dist
 ```
 
@@ -94,11 +100,17 @@ at the live price.
    On devnet a checklist appears until the wallet is ready; **Get free test funds** gets 1,000 mUSDC from the pm-AMM
    faucet and 0.05 devnet SOL from `/api/drip` (the pm-AMM faucet currently sends no SOL). If the faucet refuses, the
    drip sends 250 mUSDC instead.
-2. **Activate Phoenix account** once. Phoenix co-signs onboarding through its API.
-3. **Deposit** USDC to Phoenix for perp margin. The hedge premium is paid from wallet USDC.
-4. Pick side, size, leverage and hedge %. The app chooses the nearest-expiry market whose strike protects
-   the trade, quotes both legs, re-quotes right before signing, simulates, then asks for one signature.
-5. Close any time (perp + hedge sale in one transaction), or hold the hedge to expiry and claim.
+2. The demo starts with paper margin; no Phoenix deposit is required. On the mainnet build, activate and fund your Phoenix account first.
+3. Pick side, USD size, leverage and cover. Review margin, liquidation, hedge premium, strike and expiry.
+   The suggested market balances pool depth, strike, implied chance and expiry, and must quote the requested cover.
+   It isn't necessarily the cheapest. Choose another market or turn cover off if you prefer.
+4. The app re-quotes the reviewed market without substituting a different contract, then simulates before signing.
+5. Close the perp, sell the hedge while its market is trading, or hold the hedge to expiry and claim after settlement.
+   Use **Quick start** in the footer to replay onboarding.
+
+Run the read-only browser smoke against the demo or a local preview with
+`CHROME_BIN=/path/to/chromium node test/ui/ticket.mjs https://hedge-bet.vercel.app`.
+Set `LIVE_QUOTES=1` to also check live short quotes and resize the trade preview, without connecting a wallet.
 
 ## Operating markets
 
