@@ -3,6 +3,7 @@ import type { Wallet } from '@wallet-standard/base';
 import { usd } from './format';
 import { Trade } from './Trade';
 import { Header } from './Header';
+import { Explain } from './Explain';
 import { Footer } from './Footer';
 import { WalletModal } from './WalletModal';
 import { PriceChart } from './PriceChart';
@@ -29,6 +30,7 @@ export function App() {
   const mark = f.mark || f.mid;
   const stats = useMarketStats();
   const [wallets, setWallets] = useState<Wallet[]>([]);
+  const [guide, setGuide] = useState(() => localStorage.getItem("hb.guide.v1") !== "seen");
   const [modal, setModal] = useState(false);
   const [conn, setConn] = useState<Connected | null>(null);
   const [restoring, setRestoring] = useState(() => !!lastWalletName());
@@ -298,7 +300,8 @@ export function App() {
             onFaucet={getTestUsdc} faucetBusy={faucetBusy} onPlan={setPlan} />
         </aside>
       </main>
-      <Footer rpcOk={rpcOk} />
+      <Footer rpcOk={rpcOk} onGuide={() => setGuide(true)} />
+      {guide && <Explain onDismiss={() => { setGuide(false); localStorage.setItem("hb.guide.v1", "seen"); }} />}
       <WalletModal open={modal} wallets={wallets} onClose={() => setModal(false)} onPick={pick} />
       <Toaster />
     </div>

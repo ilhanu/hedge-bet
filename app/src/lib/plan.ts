@@ -72,7 +72,8 @@ export async function makePlan(phx: Phoenix, pm: PmAmm, markets: Market[], input
 
   if (input.hedgePct <= 0) return none(null);
   const list = eligible(markets, input.side, fill.avgPrice, Date.now() / 1000, perp.liquidation);
-  const market = (chosen && list.find((m) => m.address === chosen)) || list[0];
+  const market = chosen ? list.find((m) => m.address === chosen) : list[0];
+  if (chosen && !market) return none('The reviewed hedge is no longer available. Choose another market or turn protection off.');
   if (!market) return none('No open hedge market fits this trade right now. You can still trade the perp on its own.');
   const { kind, strike } = market.terms!;
   const outcome = hedgeOutcome(input.side, fill.avgPrice, strike, kind)!;

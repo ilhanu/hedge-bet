@@ -77,6 +77,7 @@ export function TradePreview({ plan, stale }: { plan: Executable | null; stale: 
         <Kpi label="Liquidation" value={price(perp.liquidation)} sub={pct(liqAway, 1) + ' from entry'} tone="liq" />
         <Kpi label="Protection" value={hedge ? usd(hedge.minTokens) : 'Off'} sub={hedge ? 'if SOL ' + (long ? '<' : '>') + ' ' + price(hedge.strike) : 'perp only'} tone={hedge ? 'hedge' : undefined} />
       </div>
+      <details className="adv"><summary>Compare expiry scenarios</summary>
       <table className="scn">
         <thead><tr><th scope="col">At expiry, if…</th><th scope="col">Unprotected</th>{hedge && <th scope="col">Protected</th>}</tr></thead>
         <tbody>
@@ -87,7 +88,7 @@ export function TradePreview({ plan, stale }: { plan: Executable | null; stale: 
       </table>
       {hedge ? (
         <div className="worst">
-          <span>Worst case</span>
+          <span>Worst shown at expiry</span>
           <div className="worst-bars" aria-hidden="true">
             <i className="wb-without" style={{ width: '100%' }} />
             <i className="wb-with" style={{ width: Math.max(4, (worstWith / Math.min(worstWithout, -1e-9)) * 100) + '%' }} />
@@ -97,6 +98,7 @@ export function TradePreview({ plan, stale }: { plan: Executable | null; stale: 
       ) : (
         <p className="pv-note">Without protection the most you can lose is your margin, {usd(perp.margin + perp.fee)} with fees.</p>
       )}
+      </details>
     </div>
   );
 }

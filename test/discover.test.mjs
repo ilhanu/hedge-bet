@@ -28,3 +28,12 @@ test('hedge side and payout for "above" markets', () => {
   assert.equal(outcomePays('above', 'no', 58, 59), false);
   assert.equal(outcomePays('below', 'yes', 58, 57), true);
 });
+
+test('re-quote must not silently substitute another market for a reviewed short hedge', async () => {
+  const { makePlan } = await import('../app/src/lib/plan.ts');
+  const phx = { market: async () => ({ active: true, maxLeverage: 10, takerFee: 0.00035, maintenanceShare: 0.5 }), book: async () => ({ bids: [{ price: 61, size: 10 }], asks: [{ price: 61.01, size: 10 }] }) };
+  const market = { address: 'replacement', terms: { kind: 'above', strike: 67 }, poolUsd: 1000, endTs: Date.now()/1000 + 86400, priceYes: 0.2 };
+  const p = await makePlan(phx, {}, [market], { side: 'short', size: 1, leverage: 3, hedgePct: 50, slippageBps: 100 }, 'reviewed');
+  assert.equal(p.market, null);
+  assert.match(p.note, /reviewed hedge/);
+});

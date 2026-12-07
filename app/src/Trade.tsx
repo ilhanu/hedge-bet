@@ -3,8 +3,7 @@
 // couple of seconds and once more right before signing.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DS } from './ds';
-import { usd, usdCompact, price, until, dateTime, signedUsd, pct } from './format';
-import { Explain } from './Explain';
+import { usd, usdCompact, price, dateTime, signedUsd, pct } from './format';
 import { makePlan, PlanError, eligible, type Executable, type Market } from './lib/plan.ts';
 import { hedgeOutcome, sizeFromUsd, upfront, type Side } from './lib/hedge.ts';
 import { checkTriggers } from './lib/paper.ts';
@@ -78,8 +77,8 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
     }
   }
   // Re-plan on input changes (debounced) and keep following the live book.
-  useEffect(() => { const t = setTimeout(refresh, 120); return () => clearTimeout(t); }, [key, sizeError]);
-  useEffect(() => { if (stage) return; const t = setInterval(refresh, f.status === 'live' ? 2_500 : 10_000); return () => clearInterval(t); }, [key, f.status, stage, sizeError]);
+  useEffect(() => { const t = setTimeout(refresh, 120); return () => clearTimeout(t); }, [key, sizeError, markets]);
+  useEffect(() => { if (stage) return; const t = setInterval(refresh, f.status === 'live' ? 2_500 : 10_000); return () => clearInterval(t); }, [key, f.status, stage, sizeError, markets]);
   useEffect(() => { onPlan(plan); }, [plan]);
 
   const choices = useMemo(() => (plan ? eligible(markets, side, plan.perp.avgPrice, Date.now() / 1000, plan.perp.liquidation).slice(0, 30) : []), [markets, side, plan?.perp.avgPrice, plan?.perp.liquidation]);
@@ -87,7 +86,6 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
   const visibleChoices = (showAll ? choices : choices.slice(0, 4).concat(choices.slice(4).filter((m) => m.address === selected))).length ? (showAll ? choices : choices.slice(0, 4).concat(choices.slice(4).filter((m) => m.address === selected))) : choices.slice(0, 1);
   const needMargin = plan ? Math.max(0, plan.perp.margin + plan.perp.fee - margin) : 0;
   const needUsdc = plan?.hedge && usdc !== null ? Math.max(0, plan.hedge.premium - usdc) : 0;
-  const balanceUnknown = !!conn && !!plan?.hedge && usdc === null;
   // A hedge creates YES/NO token accounts (~0.002 SOL rent each) and pays the fee: block below 0.006 SOL.
   const needSol = !!conn && !!plan?.hedge && sol !== null && sol < 0.006;
   const hedged = !!plan?.hedge;
@@ -99,7 +97,7 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
   const lossAtStrike = plan?.hedge ? Math.abs(plan.perp.avgPrice - plan.hedge.strike) * plan.perp.size : 0;
 
   async function open() {
-    if (!conn || !plan) return;
+    if (!conn || !plan || planKey !== key || (hedgePct > 0 && !plan.hedge)) return;
     setStage('preparing');
     try {
       const fresh = await makePlan(phx, pm, markets, inputs, plan.market?.address);
@@ -113,10 +111,10 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
     finally { setStage(null); setPendingSig(null); refresh(); }
   }
 
-  let cta: { label: string; disabled: boolean; action?: () => void } = { label: (hedged ? 'Open hedged ' : 'Open ') + side, disabled: !plan || !!sizeError || !!triggerError };
+  let cta: { label: string; disabled: boolean; action?: () => void } = { label: (hedged ? 'Open hedged ' : 'Open ') + side, disabled: !plan || planKey !== key || (hedgePct > 0 && !hedged) || !!sizeError || !!triggerError };
+  if (plan && hedgePct > 0 && !hedged) cta = { label: 'No hedge available', disabled: true };
   if (!conn) cta = { label: 'Connect wallet to trade', disabled: false, action: onConnect };
   else if (stage) cta = { label: STAGES[stage] ?? stage + '…', disabled: true };
-  else if (balanceUnknown) cta = { label: 'Checking your balance…', disabled: true };
   else if (needMargin > 0) cta = { label: PAPER_PERPS ? 'Not enough paper margin' : 'Deposit to Phoenix first', disabled: true };
   else if ((needSol || needUsdc > 0) && PAPER_PERPS) cta = { label: faucetBusy ? 'Sending test funds…' : needSol ? 'Get free test funds (network fees)' : 'Get free test USDC for the hedge', disabled: faucetBusy, action: onFaucet };
   else if (needUsdc > 0) cta = { label: 'Not enough USDC for the hedge', disabled: true };
@@ -153,16 +151,16 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
       </div>
 
       <div className="fld">
-        <div className="fld-head"><label htmlFor="hedge">Protection <span className="hb-caption">share of your loss covered at the strike</span></label><span className="pill-val is-hedge">{hedgePct === 0 ? 'Off' : hedgePct + '%'}</span></div>
+        <div className="fld-head"><label htmlFor="hedge">Cover at strike</label><span className="pill-val is-hedge">{hedgePct === 0 ? 'Off' : hedgePct + '%'}</span></div>
         <input id="hedge" className="range is-hedge" type="range" min={0} max={100} step={5} value={hedgePct} onChange={(e) => setHedgePct(Number(e.target.value))} style={{ '--fill': hedgePct + '%' } as any} />
         <div className="ticks">{HEDGES.map((h) => <button key={h} type="button" aria-pressed={hedgePct === h} onClick={() => setHedgePct(h)}>{h === 0 ? 'Off' : h + '%'}</button>)}</div>
       </div>
 
       {hedgePct > 0 && (
         <div className="fld">
-          <div className="fld-head"><span className="fld-label" id="mkt-label">Hedge market</span><span className="hb-caption">{choices.length ? choices.length + ' fit this trade' : ''}</span></div>
+          <div className="fld-head"><span className="fld-label" id="mkt-label">Hedge market</span></div>
           {choices.length === 0 ? (
-            <p className="msg"><Icon name="info" size={14} /> {plan ? 'No open pm-AMM market protects this trade right now. You can still trade the perp on its own.' : 'Loading hedge markets…'}</p>
+            <p className="msg"><Icon name="info" size={14} /> {plan ? 'No matching market. Turn cover off to trade the perp alone.' : 'Loading hedge markets…'}</p>
           ) : (
             <div className="hm-list" role="radiogroup" aria-labelledby="mkt-label">
               {(pickOpen ? visibleChoices : visibleChoices.filter((m) => m.address === selected).slice(0, 1)).map((m, i) => {
@@ -171,12 +169,12 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
                 return (
                   <button key={m.address} type="button" role="radio" aria-checked={on} className={'hm' + (on ? ' is-on' : '')} onClick={() => { if (pickOpen) { setChosen(m.address); setPickOpen(false); setShowAll(false); } else setPickOpen(true); }}>
                     <span className="hm-main"><b>{paysLabel(side, m.terms!.strike)}</b>{m.address === choices[0]?.address ? <span className="hm-tag">Suggested</span> : null}</span>
-                    <span className="hm-meta">{until(m.endTs)} · pool {usdCompact(m.poolUsd)}</span>
+                    <span className="hm-meta">{dateTime(m.endTs)}{pickOpen && <> · pool {usdCompact(m.poolUsd)}</>}</span>
                     <span className="hm-chance" title="Market-implied chance that this hedge pays"><b>{chanceText(c)}</b><small>chance</small></span>
                   </button>
                 );
               })}
-              {!pickOpen && choices.length > 1 && <button type="button" className="hm-more" onClick={() => setPickOpen(true)}>Change market ({choices.length} fit)</button>}
+              {!pickOpen && choices.length > 1 && <button type="button" className="hm-more" onClick={() => setPickOpen(true)}>Change market</button>}
               {pickOpen && choices.length > 4 && <button type="button" className="hm-more" onClick={() => setShowAll((v) => !v)}>{showAll ? 'Show fewer' : 'Show all ' + choices.length + ' markets'}</button>}
               {pickOpen && <button type="button" className="hm-more is-muted" onClick={() => { setPickOpen(false); setShowAll(false); }}>Done</button>}
             </div>
@@ -184,6 +182,7 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
         </div>
       )}
 
+      {chosen && !selected && <button className="hm-more" onClick={() => setChosen('')}>Use suggested market</button>}
       </fieldset>
 
       <TradePreview plan={plan} stale={!!plan && planKey !== key} />
@@ -207,7 +206,7 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
                 <div className="money is-sm"><span aria-hidden="true">TP $</span><input inputMode="decimal" placeholder={plan ? price(plan.perp.avgPrice * (side === 'long' ? 1.05 : 0.95)).slice(1) : ''} value={tp} onChange={(e) => setTp(e.target.value.replace(/[^0-9.]/g, ''))} aria-label="Take profit price" /></div>
                 <div className="money is-sm"><span aria-hidden="true">SL $</span><input inputMode="decimal" placeholder={plan ? price(plan.perp.avgPrice * (side === 'long' ? 0.97 : 1.03)).slice(1) : ''} value={sl} onChange={(e) => setSl(e.target.value.replace(/[^0-9.]/g, ''))} aria-label="Stop loss price" /></div>
               </div>
-              <p className={'fld-hint' + (triggerError ? ' is-bad' : '')}>{triggerError ?? 'Closes the perp automatically at the live mark. A hedge stays in your wallet: sell it or hold it to expiry.'}</p>
+              <p className={'fld-hint' + (triggerError ? ' is-bad' : '')}>{triggerError ?? 'Closes the paper perp only. Your hedge stays in your wallet.'}</p>
             </>
           )}
         </div>
@@ -231,6 +230,7 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
         <div title="Estimated from the live Phoenix book versus your maximum"><dt>Slippage</dt><dd>{estSlip === null ? '—' : 'est. ' + (estSlip * 100).toFixed(3) + '%'}<small>max {slippage / 100}%</small></dd></div>
         {plan?.hedge && plan.market && <>
           <div className="sum-hedge"><dt>Protection</dt><dd><strong>{usd(plan.hedge.minTokens)}</strong> if {paysLabel(side, plan.hedge.strike)}<small>covers {Math.round((plan.hedge.minTokens / Math.max(lossAtStrike, 1e-9)) * 100)}% of the {usd(lossAtStrike)} loss there · at {dateTime(plan.hedge.endTs)}{chance !== null ? ' · ' + chanceText(chance) + ' chance' : ''}</small></dd></div>
+          <div><dt>Contract</dt><dd>{plan.hedge.outcome.toUpperCase()}<small>{plan.market.name}</small></dd></div>
           <div><dt>Hedge cost</dt><dd>{usd(plan.hedge.premium)}</dd></div>
         </>}
         <div><dt>Trading fee</dt><dd>{plan ? usd(plan.perp.fee) : '—'}</dd></div>
@@ -238,8 +238,7 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
         <div className="sum-total"><dt>Total</dt><dd>{plan ? usd(upfront(plan)) : '—'}</dd></div>
       </dl>
       </details>
-      <p className="fine">{PAPER_PERPS ? 'Perp is paper-traded at live Phoenix prices. The hedge is a real devnet transaction and the perp is only recorded once it confirms.' : 'Perp and hedge execute in one transaction: both fill or neither does.'} The hedge pays at expiry; the perp can be liquidated before that.</p>
-      <Explain />
+      <p className="fine">Hedges settle at expiry. They do not prevent liquidation.</p>
     </section>
   );
 }

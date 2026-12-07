@@ -12,7 +12,7 @@ function useTheme(): [Theme, () => void] {
   return [t, () => { const n = t === 'night' ? 'day' : 'night'; localStorage.setItem('hb.theme', n); setT(n); }];
 }
 
-export function Footer({ rpcOk }: { rpcOk: boolean | null }) {
+export function Footer({ rpcOk, onGuide }: { rpcOk: boolean | null; onGuide: () => void }) {
   const f = useFeed();
   const [theme, toggle] = useTheme();
   return (
@@ -23,6 +23,7 @@ export function Footer({ rpcOk }: { rpcOk: boolean | null }) {
           <span title={'Solana ' + CLUSTER + ' RPC'}><StatusDot status={rpcOk === null ? 'connecting' : rpcOk ? 'live' : 'offline'} label={'Solana ' + CLUSTER + (rpcOk === false ? ' degraded' : '')} /></span>
         </div>
         <nav className="sbar-links" aria-label="Links">
+          <button className="guide-link" onClick={onGuide}>Quick start</button>
           <a href={PHOENIX_URL} target="_blank" rel="noreferrer">Phoenix</a>
           <a href={PM_AMM_URL} target="_blank" rel="noreferrer">pm-AMM</a>
           {CLUSTER === 'devnet' && <a href={FAUCET_URL} target="_blank" rel="noreferrer">USDC faucet</a>}
