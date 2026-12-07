@@ -70,7 +70,7 @@ export function PayoffChart({ plan }: { plan: Plan }) {
         </span>
       </figcaption>
       <div className="app-chart-box" ref={box}>
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" tabIndex={0} aria-label={`Chart. With the hedge, a fall to ${usd(m.strike - m.dir * m.entry * 0.01)} gives ${usd(m.with(m.strike - m.dir * m.entry * 0.01))} instead of ${usd(m.without(m.strike - m.dir * m.entry * 0.01))}. Use the arrow keys to read values.`}
+        <svg viewBox={`0 0 ${W} ${H}`} role="img" tabIndex={0} aria-label={`Chart. With the hedge, a ${m.dir > 0 ? 'fall' : 'rise'} to ${usd(m.strike - m.dir * m.entry * 0.01)} gives ${usd(m.with(m.strike - m.dir * m.entry * 0.01))} instead of ${usd(m.without(m.strike - m.dir * m.entry * 0.01))}. Use the arrow keys to read values.`}
           onPointerMove={onMove} onPointerLeave={() => setHover(null)} onKeyDown={onKey} onBlur={() => setHover(null)}>
           <rect className="z-pay" x={sx(zoneA)} y={PAD.t} width={sx(zoneB) - sx(zoneA)} height={H - PAD.t - PAD.b} />
           <text className="z-pay-label" x={(sx(zoneA) + sx(zoneB)) / 2} y={H - PAD.b - 8} textAnchor="middle">Hedge pays</text>

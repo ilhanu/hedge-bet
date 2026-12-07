@@ -122,7 +122,7 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   const triggerError = plan && useTpSl ? checkTriggers(side, plan.perp.avgPrice, plan.perp.liquidation, tpNum, slNum) : null;
   const chance = plan?.market ? payChance(plan.market, side, plan.perp.avgPrice) : null;
   const lossAtStrike = plan?.hedge ? Math.abs(plan.perp.avgPrice - plan.hedge.strike) * plan.perp.size : 0;
-  const fillText = plan && planKey === key ? usd(plan.perp.notional) + ' estimated exposure' : 'Exposure after leverage, not your balance.';
+  const fillText = plan && planKey === key ? usd(plan.perp.notional) + ' estimated exposure' : 'Estimating exposure…';
 
   function useMax() {
     if (!currentLimit || !canUseMax) return;
@@ -158,6 +158,13 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   return (
     <section className="card ticket" aria-label="Order ticket">
       <div className="ticket-body" tabIndex={0} role="region" aria-label="Order settings">
+      <div className="ticket-content" onFocus={e => {
+        if (!e.target.matches('input[type="range"]')) return;
+        // A shorter quote can clamp scrollTop even with scroll anchoring off.
+        // Reserve only enough content to preserve the current reading position.
+        const body = e.currentTarget.parentElement!;
+        e.currentTarget.style.minHeight = body.scrollTop + body.clientHeight - parseFloat(getComputedStyle(body).paddingBlockStart) - parseFloat(getComputedStyle(body).paddingBlockEnd) + 'px';
+      }} onBlur={e => { if (e.target.matches('input[type="range"]')) e.currentTarget.style.minHeight = ''; }}>
       <div className="ticket-pair"><img src={asset === "BTC" ? "/btc.svg" : "/sol.svg"} alt="" width="18" height="18" /> {asset}/USD</div>
       <fieldset className="ticket-fields" disabled={!!stage}>
       <SideToggle value={side} onChange={(s: Side) => { if (!stage) { setSide(s); setChosen(''); setTp(''); setSl(''); } }} />
@@ -175,7 +182,6 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
             title={hedgePct > 0 && usdc === null ? 'Waiting for wallet USDC balance' : currentLimit ? 'Estimated position size limited by ' + LIMIT_LABEL[currentLimit.reason] : 'Calculating available position size'}>Max{canUseMax && currentLimit ? ' ' + usd(currentLimit.usd) : ''}</button>}
         </div>
         <p id={id("size-hint")} className={'fld-hint' + (sizeError && sizeUsd ? ' is-bad' : '')}>{sizeError && sizeUsd ? sizeError : fillText}</p>
-        {!sizeError && currentLimit && size > currentLimit.size + 1e-12 && <p className="fld-hint is-bad" role="status">{currentLimit.usd ? 'Estimated max ' + usd(currentLimit.usd) + ' · limited by ' + LIMIT_LABEL[currentLimit.reason] : 'No size available at these settings · limited by ' + LIMIT_LABEL[currentLimit.reason]}.</p>}
       </div>
 
       <div className="fld">
@@ -186,9 +192,14 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
 
       <div className="fld">
         <div className="fld-head"><label htmlFor={id("hedge")}>Cover at strike</label><span className="pill-val is-hedge">{hedgePct === 0 ? 'Off' : hedgePct + '%'}</span></div>
-        <input id={id("hedge")} className="range is-hedge" type="range" min={0} max={100} step={5} value={hedgePct} onChange={(e) => setHedgePct(Number(e.target.value))} style={{ '--fill': hedgePct + '%' } as any} />
+        <input id={id("hedge")} className="range is-hedge" type="range" min={0} max={100} step={5} value={hedgePct} aria-valuetext={hedgePct ? hedgePct + '%' : 'Off'} onChange={(e) => setHedgePct(Number(e.target.value))} style={{ '--fill': hedgePct + '%' } as any} />
         <div className="ticks">{HEDGES.map((h) => <button key={h} type="button" aria-pressed={hedgePct === h} onClick={() => setHedgePct(h)}>{h === 0 ? 'Off' : h + '%'}</button>)}</div>
       </div>
+
+      </fieldset>
+
+      <fieldset className="ticket-fields" disabled={!!stage}>
+      {!sizeError && currentLimit && size > currentLimit.size + 1e-12 && <p className="fld-hint is-bad" role="status">{currentLimit.usd ? 'Estimated max ' + usd(currentLimit.usd) + ' · limited by ' + LIMIT_LABEL[currentLimit.reason] : 'No size available at these settings · limited by ' + LIMIT_LABEL[currentLimit.reason]}.</p>}
 
       {hedgePct > 0 && (
         <div className="fld">
@@ -268,7 +279,7 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
       </dl>
       </details>
       <p className="fine">Hedges settle at expiry. They do not prevent liquidation.</p>
-      </div>
+      </div></div>
       <div className="ticket-action">
       <button className={'btn btn-cta' + (side === 'short' ? ' is-short' : ' is-long')} disabled={cta.disabled} onClick={cta.action ?? open}>
         {(stage || faucetBusy) && <Spinner />} {cta.label}{!cta.action && !stage && plan && !cta.disabled ? ' · ' + usd(plan.perp.notional, 0) : ''}

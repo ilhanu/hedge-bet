@@ -64,7 +64,7 @@ export function WalletModal({ open, wallets, onClose, onPick }: {
       {error && <p className="wm-error" role="alert"><Icon name="alert" size={14} /> {error}</p>}
       <p className="wm-foot">
         {CLUSTER === 'devnet' ? <>Hedge Bet runs on <strong>Solana devnet</strong>. Switch your wallet to devnet in its developer settings. </> : null}
-        Connecting only shares your public address. Every trade is a transaction you approve.
+        Connecting only shares your public address. {CLUSTER === 'devnet' ? 'Paper-only trades do not request a signature. On-chain hedges require your approval.' : 'On-chain trades require your approval.'}
       </p>
     </dialog>
   );

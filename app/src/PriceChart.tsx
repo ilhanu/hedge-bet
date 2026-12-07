@@ -143,10 +143,10 @@ export function PriceChart({ candles, timeframe, onTimeframe, last, overlays, lo
                 <text x={W - PAD.r + 8} y={geo.sy(last) + 4}>{price(last)}</text>
               </g>
             )}
-            {hover !== null && (
+            {hover !== null && hc && (
               <g className="pc-cross">
                 <line x1={geo.sx(hover)} x2={geo.sx(hover)} y1={PAD.t} y2={PAD.t + plotH} />
-                <text x={geo.sx(hover)} y={H - 8} textAnchor="middle" className="pc-cross-t">{new Date(vis[hover].t).toISOString().slice(timeframe === '1d' ? 5 : 11, timeframe === '1d' ? 10 : 16)}</text>
+                <text x={geo.sx(hover)} y={H - 8} textAnchor="middle" className="pc-cross-t">{new Date(hc.t).toISOString().slice(timeframe === '1d' ? 5 : 11, timeframe === '1d' ? 10 : 16)}</text>
               </g>
             )}
           </svg>

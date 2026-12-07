@@ -101,6 +101,13 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
   const [rpcOk, setRpcOk] = useState<boolean | null>(null);
   const [plan, setPlan] = useState<Executable | null>(null);
   const [chartTab, setChartTab] = useState<'price' | 'payoff' | 'book'>('price');
+  useEffect(() => {
+    const wide = matchMedia('(min-width: 1281px)');
+    const sync = () => { if (wide.matches) setChartTab(tab => tab === 'book' ? 'price' : tab); };
+    wide.addEventListener('change', sync);
+    return () => wide.removeEventListener('change', sync);
+  }, []);
+
   const [posTab, setPosTab] = useState<'open' | 'history' | 'funding' | 'tokens'>('open');
   const [lotSize, setLotSize] = useState<number | null>(null);
   const [takerFee, setTakerFee] = useState<number | null>(null);

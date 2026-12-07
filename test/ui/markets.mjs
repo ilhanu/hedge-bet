@@ -9,6 +9,8 @@ const base = process.argv[2] || 'http://127.0.0.1:4217';
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
   let sendAttempts = 0;
   await page.route(/\/api\/rpc$|^https:\/\/api\.devnet\.solana\.com\/?$/, route => {
     if (route.request().postData()?.includes('"sendTransaction"')) {
@@ -38,6 +40,50 @@ try {
   await page.goto(base, { waitUntil: 'domcontentloaded' });
   assert.equal(await page.getByRole('navigation', { name: 'Market', exact: true }).getByRole('button').count(), 2);
   const ticket = page.getByRole('region', { name: 'Order ticket' });
+  // Reproduce with a connected wallet: Max, capacity warnings and the preview
+  // all change as new quotes arrive. Keep the pointer down across the debounce.
+  for (const [width, height] of [[320,568],[390,844],[1024,720],[1440,900]]) {
+    await page.setViewportSize({width,height});
+    await ticket.getByRole('button', { name: /^Max/ }).waitFor();
+    await ticket.locator('.pv:not(.is-empty):not(.is-stale)').waitFor();
+    for (const [name, values] of [['Cover at strike', [0, 25, 100, 50]], ['Leverage', [1, 7, 10, 3]]]) {
+      const slider = ticket.getByRole('slider', {name,exact:true});
+      await slider.scrollIntoViewIfNeeded();
+      const bounds = await slider.boundingBox();
+      const [min, max, initial] = await slider.evaluate(el => [+el.min,+el.max,+el.value]);
+      const x = value => bounds.x + 10 + (bounds.width - 20) * (value - min) / (max - min);
+      const y = bounds.y + bounds.height / 2;
+      await page.mouse.move(x(initial), y);
+      await page.mouse.down();
+      for (const value of values) {
+        await page.mouse.move(x(value), y);
+        assert.equal(await slider.inputValue(), String(value), width + ': drag ' + name);
+        await page.waitForFunction(() => {
+          const pv = document.querySelector('.ticket .pv');
+          return pv && !pv.classList.contains('is-stale') && !pv.classList.contains('is-empty');
+        });
+        assert.ok(Math.abs((await slider.boundingBox()).y - bounds.y) <= 1, width + ': ' + name + ' moved during drag');
+      }
+      await page.mouse.up();
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log(width + ': both sliders held position through live re-quotes');
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole('tab', {name:'Order book',exact:true}).click();
+  await page.setViewportSize({width:1440,height:900});
+  await page.waitForFunction(() => document.querySelector('.chart-card [aria-selected="true"]')?.textContent === 'Price');
+  assert.equal(await page.getByRole('tab', {name:'Order book',exact:true}).count(), 0);
+  // Keep the final candle hovered while the number of visible candles shrinks.
+  const chart = page.getByRole('img', {name:/SOL price chart/});
+  await chart.waitFor();
+  await chart.evaluate(svg => {
+    const candle = [...svg.querySelectorAll('.pc-up line, .pc-down line')].at(-1);
+    const point = new DOMPoint(+candle.getAttribute('x1'), +candle.getAttribute('y1')).matrixTransform(svg.getScreenCTM());
+    svg.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, clientX:point.x, clientY:point.y}));
+  });
+  await chart.locator('.pc-cross').waitFor();
+  await page.setViewportSize({width:390,height:844});
   const size = ticket.getByRole('textbox', { name: 'Position size' });
   await size.fill('250');
   await page.getByRole('button', { name: 'BTC/USD', exact: true }).click();
@@ -94,5 +140,6 @@ try {
   assert.equal(closed.sol, null);
   assert.equal(closed.signed, null);
   assert.equal(sendAttempts, 0);
+  assert.deepEqual(pageErrors, []);
   console.log('BTC chart, BTC-only hedge quote, TP, paper open/close, history and SOL isolation passed.');
 } finally { await browser.close(); }
