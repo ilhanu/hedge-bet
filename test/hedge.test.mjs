@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { walkBook, hedgeOutcome, coverageTarget, solveAmountIn, liquidationEstimate, payoff } from '../app/src/lib/hedge.ts';
+import { sizeFromUsd, walkBook, hedgeOutcome, coverageTarget, solveAmountIn, liquidationEstimate, payoff } from '../app/src/lib/hedge.ts';
 
 const book = { bids: [{ price: 99, size: 1 }, { price: 98, size: 2 }], asks: [{ price: 101, size: 1 }, { price: 102, size: 2 }] };
 
@@ -46,4 +46,11 @@ test('payoff: hedge pays below strike for a long', () => {
   assert.equal(p.hedged(94), -6 + 5 - 1);
   assert.equal(p.hedged(110), 10 - 1);
   assert.equal(p.perpOnly(80), -20);
+});
+
+test('USD sizing supports BTC lots without rounding to SOL cents', () => {
+  assert.equal(sizeFromUsd(100, 48_000, 0.0001), 0.002);
+  assert.equal(sizeFromUsd(100, 48_000, 0.00001), 0.00208);
+  assert.equal(sizeFromUsd(2, 48_000, 0.0001), 0);
+  assert.equal(sizeFromUsd(Infinity, 48_000, 0.0001), 0);
 });

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { payoff, type Plan } from './lib/hedge.ts';
+import { useAsset } from './market';
 import { usd } from './format';
 
 /** Result at expiry for a SOL price, with and without the hedge (hedge at its minimum payout). Only rendered when plan.hedge exists. */
@@ -12,6 +13,7 @@ export function outcomeModel(plan: Plan) {
 const H = 220, PAD = { l: 40, r: 64, t: 26, b: 26 };
 
 export function PayoffChart({ plan }: { plan: Plan }) {
+  const asset = useAsset();
   const m = useMemo(() => outcomeModel(plan), [plan]);
   const id = useId();
   // Draw at the real pixel width so text stays legible on phones.
@@ -62,7 +64,7 @@ export function PayoffChart({ plan }: { plan: Plan }) {
   return (
     <figure className="app-chart" aria-labelledby={`${id}-cap`}>
       <figcaption id={`${id}-cap`} className="app-chart-cap">
-        <span>Your result at {new Date(plan.hedge!.endTs * 1000).toISOString().slice(11, 16)} UTC, by SOL price</span>
+        <span>Your result at {new Date(plan.hedge!.endTs * 1000).toISOString().slice(11, 16)} UTC, by {asset} price</span>
         <span className="app-legend" aria-hidden="true">
           <span><i className="k-with" />With hedge</span><span><i className="k-without" />Without</span>
         </span>
@@ -93,7 +95,7 @@ export function PayoffChart({ plan }: { plan: Plan }) {
         </svg>
         {hx !== null && (
           <div className="app-tip" style={{ left: `${sx(hx) / W * 100}%` }} role="status">
-            <span className="hb-caption">If SOL is {usd(hx)}</span>
+            <span className="hb-caption">If {asset} is {usd(hx)}</span>
             <span><i className="k-with" /><strong>{signedUsd(m.with(hx))}</strong> with</span>
             <span><i className="k-without" /><strong>{signedUsd(m.without(hx))}</strong> without</span>
           </div>

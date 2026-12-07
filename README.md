@@ -14,8 +14,10 @@ The hedge pays 1 USDC per token if SOL finishes past the strike at expiry, offse
 On mainnet, either both legs execute or neither does: the Phoenix order is an IOC whose minimum fill is the full
 size, and the pm-AMM swap carries a minimum output. If either check fails, the whole transaction reverts.
 
-The market switch lists **SOL/USD** and **BTC/USD** only. SOL uses the order ticket; BTC shows a live
-Phoenix reference chart and open, funded BTC prediction markets on pm-AMM. BTC has no in-app order entry.
+The devnet demo supports **SOL/USD** and **BTC/USD** with the same trading terminal. Changing the market
+changes the Phoenix book, candles, lot size, and funding, and selects only pm-AMM hedges for that asset.
+The two paper accounts have independent margin, positions, TP/SL, and history; the connected devnet
+wallet and test-USDC balance are shared. Mainnet order entry remains SOL-only.
 Open positions show signed **Perp P&L** separately from the available hedge token balances.
 
 ## Architecture

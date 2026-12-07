@@ -1,6 +1,6 @@
 // Compact live Phoenix order book (WebSocket l2Book). Sizes in USD, cumulative depth bars.
 import { useMemo } from 'react';
-import { useFeed } from './market';
+import { useAsset, useFeed } from './market';
 import { price, usdCompact } from './format';
 import { StatusDot } from './ui';
 
@@ -8,6 +8,7 @@ const ROWS = 9;
 
 export function OrderBook() {
   const f = useFeed();
+  const asset = useAsset();
   const view = useMemo(() => {
     if (!f.book) return null;
     const take = (lv: { price: number; size: number }[]) => {
@@ -22,7 +23,7 @@ export function OrderBook() {
 
   if (!view) return <div className="ob"><div className="ob-foot"><StatusDot status={f.status} /> Waiting for the Phoenix order book…</div></div>;
   return (
-    <div className="ob" aria-label="Phoenix SOL-PERP order book">
+    <div className="ob" aria-label={"Phoenix " + asset + "-PERP order book"}>
       <div className="ob-head"><span>Price</span><span>Size</span><span>Total</span></div>
       {view.asks.map((r) => (
         <div className="ob-row is-ask" key={'a' + r.price}><i style={{ width: (r.cum / view.max) * 100 + '%' }} /><span>{r.price.toFixed(2)}</span><span>{usdCompact(r.usd)}</span><span>{usdCompact(r.cum)}</span></div>

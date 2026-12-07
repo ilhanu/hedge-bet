@@ -7,7 +7,7 @@ import { createPhoenix } from './lib/phoenix.ts';
 import { createPmAmm } from './lib/pmamm.ts';
 import { buildMessage, computeBudget, MAX_TX_BYTES } from './lib/tx.ts';
 import { openInstructions, type Executable } from './lib/plan.ts';
-import { discoverMarkets, parseTerms, type Market } from './lib/discover.ts';
+import { discoverMarkets, parseTerms, type Market, type Asset } from './lib/discover.ts';
 import { createFallbackFetch, createFallbackRpc } from './lib/rpc.ts';
 import { createFeed } from './lib/feed.ts';
 import { emptyAccount, openPaper, type PaperAccount } from './lib/paper.ts';
@@ -19,11 +19,15 @@ export const SWAP_CU = 1_400_000;
 
 export const rpc = createFallbackRpc(RPC_URLS);
 export const connection = new web3.Connection(RPC_URLS[0], { commitment: 'confirmed', fetch: createFallbackFetch(RPC_URLS) as any });
-/** Live Phoenix SOL book, mark and candles over WebSocket. Started by the app. */
-export const feed = createFeed({ symbol: 'SOL' });
-const venue = createPhoenix({ rpcUrl: PHOENIX_RPC_URL });
-/** Phoenix client whose book() is the live WebSocket book when fresh, REST otherwise. */
-export const phx = { ...venue, book: async () => feed.freshBook() ?? venue.book() };
+function marketVenue(symbol: Asset) {
+  const feed = createFeed({ symbol });
+  const venue = createPhoenix({ rpcUrl: PHOENIX_RPC_URL, symbol });
+  return { feed, phx: { ...venue, book: async () => feed.freshBook() ?? venue.book() } };
+}
+const solVenue = marketVenue('SOL');
+let btcVenue: ReturnType<typeof marketVenue> | undefined;
+export const venueFor = (asset: Asset) => asset === 'SOL' ? solVenue : (btcVenue ??= marketVenue('BTC'));
+export const { phx } = solVenue;
 export const pm = createPmAmm({ sdk, web3, spl, connection, collateralMint: COLLATERAL_MINT });
 
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
@@ -37,14 +41,12 @@ const scanViaApi = async (prefix: string) => {
   return j.rows;
 };
 
-/** Open SOL markets found on chain, plus any extra markets we hold positions in (e.g. expired ones to claim). */
-export const loadBitcoinMarkets = () => discoverMarkets(rpc, pm, COLLATERAL_MINT, scanViaApi, 'BTC');
-
-export async function loadMarkets(extra: string[] = []): Promise<Market[]> {
-  const found = await discoverMarkets(rpc, pm, COLLATERAL_MINT, scanViaApi);
+/** Open markets for the asset, plus previously traded markets (e.g. expired ones to claim). */
+export async function loadMarkets(extra: string[] = [], asset: Asset = "SOL"): Promise<Market[]> {
+  const found = await discoverMarkets(rpc, pm, COLLATERAL_MINT, scanViaApi, asset);
   const missing = extra.filter((a) => !found.some((m) => m.address === a));
   const more = missing.length ? await pm.fetchMarkets(missing) : [];
-  return [...found, ...more.map((m) => ({ ...m, terms: parseTerms(m.name), poolUsd: 0 }))];
+  return [...found, ...more.map((m) => ({ ...m, terms: parseTerms(m.name, asset), poolUsd: 0 }))];
 }
 
 /** Wallet mUSDC. 0 when the token account does not exist yet; null when the RPC failed (unknown, not zero). */
@@ -147,22 +149,23 @@ export async function faucet(owner: string): Promise<string> {
   return j.signature;
 }
 
-const paperKey = (owner: string) => 'hb.paper.' + owner;
-export const loadPaper = (owner: string): PaperAccount => JSON.parse(localStorage.getItem(paperKey(owner)) || 'null') ?? emptyAccount();
-export const savePaper = (owner: string, a: PaperAccount) => localStorage.setItem(paperKey(owner), JSON.stringify(a));
+const paperKey = (owner: string, asset: Asset) => asset === 'SOL' ? 'hb.paper.' + owner : 'hb.paper.BTC.' + owner;
+export const loadPaper = (owner: string, asset: Asset = "SOL"): PaperAccount => JSON.parse(localStorage.getItem(paperKey(owner, asset)) || 'null') ?? emptyAccount();
+export const savePaper = (owner: string, a: PaperAccount, asset: Asset = "SOL") => localStorage.setItem(paperKey(owner, asset), JSON.stringify(a));
 
 /**
  * Open a planned trade. Mainnet: one atomic transaction (Phoenix IOC + optional hedge).
  * Devnet: the hedge is a real devnet swap; the perp is simulated and only recorded after the
  * swap confirms, so a failed hedge never leaves a dangling perp.
  */
-export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: string, sig?: string) => void, triggers: { tp?: number; sl?: number } = {}): Promise<{ sig: string | null; child?: number }> {
+export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: string, sig?: string) => void, triggers: { tp?: number; sl?: number } = {}, asset: Asset = "SOL"): Promise<{ sig: string | null; child?: number }> {
   const owner = c.account.address;
   if (!PAPER_PERPS) {
+    if (asset !== "SOL") throw new Error("BTC is only enabled in the devnet demo.");
     const { ixs, child } = await openInstructions(phx, pm, owner, plan);
     return { sig: await sendIxs(c, ixs, 1_200_000, onStage), child };
   }
-  const before = loadPaper(owner);
+  const before = loadPaper(owner, asset);
   openPaper(before, { side: plan.perp.side, size: plan.perp.size, entry: plan.perp.avgPrice, margin: plan.perp.margin, liquidation: plan.perp.liquidation, fee: plan.perp.fee, hedge: null }); // balance check first
   let sig: string | null = null;
   if (plan.hedge && plan.market) {
@@ -170,6 +173,6 @@ export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: 
     sig = await sendIxs(c, await pm.buildSwap(owner, plan.market, dir, plan.amountIn, plan.minOut), SWAP_CU, onStage);
   }
   const hedge = plan.hedge && plan.market && sig ? { market: plan.market.address, name: plan.market.name, outcome: plan.hedge.outcome, tokens: plan.hedge.tokens, premium: plan.hedge.premium, sig } : null;
-  savePaper(owner, openPaper(loadPaper(owner), { side: plan.perp.side, size: plan.perp.size, entry: plan.perp.avgPrice, margin: plan.perp.margin, liquidation: plan.perp.liquidation, fee: plan.perp.fee, hedge, ...triggers }));
+  savePaper(owner, openPaper(loadPaper(owner, asset), { side: plan.perp.side, size: plan.perp.size, entry: plan.perp.avgPrice, margin: plan.perp.margin, liquidation: plan.perp.liquidation, fee: plan.perp.fee, hedge, ...triggers }), asset);
   return { sig };
 }

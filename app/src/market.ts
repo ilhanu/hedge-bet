@@ -1,38 +1,46 @@
 // React bindings for the live Phoenix feed.
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { feed } from './chain';
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { venueFor } from './chain';
+import type { Asset } from './lib/discover';
 import { fetchCandles, fetchStats, type MarketStats } from './lib/feed.ts';
 
+export const AssetContext = createContext<Asset>('SOL');
+export const useAsset = () => useContext(AssetContext);
+export const useVenue = () => venueFor(useAsset());
+
 export function useFeed() {
+  const { feed } = useVenue();
   return useSyncExternalStore(feed.subscribe, feed.get);
 }
 
 /** Start the socket once; reconnect right away when the tab becomes visible or the network returns. */
 export function useFeedLifecycle() {
+  const { feed } = useVenue();
   useEffect(() => {
     feed.start();
     const wake = () => { if (document.visibilityState === 'visible') feed.wake(); };
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('online', wake);
-    return () => { document.removeEventListener('visibilitychange', wake); window.removeEventListener('online', wake); };
-  }, []);
+    return () => { document.removeEventListener('visibilitychange', wake); window.removeEventListener('online', wake); feed.close(); };
+  }, [feed]);
 }
 
 export interface DayStats { open: number; high: number; low: number; volume: number }
 /** 24h open/high/low/volume from hourly candles, refreshed every minute. */
 export function useDayStats(): DayStats | null {
+  const asset = useAsset();
   const [s, setS] = useState<DayStats | null>(null);
   useEffect(() => {
     let alive = true;
     const load = async () => {
       try {
-        const c = (await fetchCandles('SOL', '1h', 25)).slice(-24);
+        const c = (await fetchCandles(asset, '1h', 25)).slice(-24);
         if (alive && c.length) setS({ open: c[0].o, high: Math.max(...c.map((x) => x.h)), low: Math.min(...c.map((x) => x.l)), volume: c.reduce((a, x) => a + x.v, 0) });
       } catch { /* stats are optional */ }
     };
     load(); const t = setInterval(load, 60_000);
     return () => { alive = false; clearInterval(t); };
-  }, []);
+  }, [asset]);
   return s;
 }
 
@@ -48,24 +56,26 @@ export function useTickDirection(value: number): 'up' | 'down' | null {
   return state.dir;
 }
 
-/** Phoenix mainnet stats (funding, OI, volume), shared by all components, refreshed every 30s. */
-let stats: MarketStats | null = null;
-const statSubs = new Set<() => void>();
-let statTimer: any = null, statLoadedAt = 0;
-async function loadStats() {
-  if (Date.now() - statLoadedAt < 20_000) return;
-  statLoadedAt = Date.now();
-  try { stats = await fetchStats('SOL'); statSubs.forEach((f) => f()); } catch { statLoadedAt = Date.now() - 10_000; /* retry in ~10s */ }
-}
-// Module-level (stable) subscribe: an inline one would resubscribe, and refetch, on every render.
-function subscribeStats(f: () => void) {
-  statSubs.add(f);
-  if (!statTimer) { loadStats(); statTimer = setInterval(loadStats, 30_000); }
-  return () => { statSubs.delete(f); };
-}
-const getStats = () => stats;
+/** Both assets use the same Phoenix stats endpoint and poller. */
+const statsStore = (() => {
+  let stats: Record<string, MarketStats> = {}, timer: ReturnType<typeof setInterval> | undefined;
+  const listeners = new Set<() => void>();
+  const load = () => fetchStats().then(value => {
+    stats = value;
+    listeners.forEach(fn => fn());
+  }).catch(() => undefined);
+  return {
+    get: (asset: Asset) => stats[asset] ?? null,
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      if (!timer) { load(); timer = setInterval(load, 30_000); }
+      return () => { listeners.delete(fn); if (!listeners.size) { clearInterval(timer); timer = undefined; } };
+    },
+  };
+})();
 export function useMarketStats(): MarketStats | null {
-  return useSyncExternalStore(subscribeStats, getStats);
+  const asset = useAsset();
+  return useSyncExternalStore(statsStore.subscribe, () => statsStore.get(asset));
 }
 
 /** ms until the next full hour, when Phoenix settles funding. */

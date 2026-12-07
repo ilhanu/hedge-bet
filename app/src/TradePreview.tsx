@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { payoff, upfront } from './lib/hedge.ts';
 import type { Executable } from './lib/plan.ts';
+import { useAsset } from './market';
 import { pct, price, signedUsd, usd } from './format';
 
 /** Flash a value when it changes so input edits visibly move the numbers. */
@@ -36,6 +37,7 @@ function Cell({ v }: { v: number | null }) {
 }
 
 export function TradePreview({ plan, stale }: { plan: Executable | null; stale: boolean }) {
+  const asset = useAsset();
   if (!plan) {
     return (
       <div className="pv is-empty" aria-live="polite">
@@ -51,10 +53,10 @@ export function TradePreview({ plan, stale }: { plan: Executable | null; stale: 
   const down = perp.avgPrice * (long ? 0.95 : 1.05);
   const pastLiq = perp.liquidation * (long ? 0.999 : 1.001);
   const rows: { label: string; x: number }[] = [
-    { label: 'SOL ' + (long ? '+5%' : '−5%') + ' (' + price(up) + ')', x: up },
-    { label: 'SOL ' + (long ? '−5%' : '+5%') + ' (' + price(down) + ')', x: down },
+    { label: asset + ' ' + (long ? '+5%' : '−5%') + ' (' + price(up) + ')', x: up },
+    { label: asset + ' ' + (long ? '−5%' : '+5%') + ' (' + price(down) + ')', x: down },
   ];
-  if (hedge && Math.abs(hedge.strike - down) / perp.avgPrice > 0.005) rows.push({ label: 'SOL at the strike (' + price(hedge.strike) + ')', x: long ? hedge.strike * 0.999 : hedge.strike * 1.001 });
+  if (hedge && Math.abs(hedge.strike - down) / perp.avgPrice > 0.005) rows.push({ label: asset + ' at the strike (' + price(hedge.strike) + ')', x: long ? hedge.strike * 0.999 : hedge.strike * 1.001 });
   // A move past the liquidation price is the liquidation scenario: label it, don't repeat it.
   const beyond = (x: number) => (long ? x <= perp.liquidation : x >= perp.liquidation);
   for (const r of rows) if (beyond(r.x)) r.label += ' · liquidated';
@@ -75,7 +77,7 @@ export function TradePreview({ plan, stale }: { plan: Executable | null; stale: 
       <div className="kpis">
         <Kpi label="You put in" value={usd(total)} sub={'margin ' + usd(perp.margin) + (hedge ? ' + protection ' + usd(hedge.premium) : '')} />
         <Kpi label="Liquidation" value={price(perp.liquidation)} sub={pct(liqAway, 1) + ' from entry'} tone="liq" />
-        <Kpi label="Protection" value={hedge ? usd(hedge.minTokens) : 'Off'} sub={hedge ? 'if SOL ' + (long ? '<' : '>') + ' ' + price(hedge.strike) : 'perp only'} tone={hedge ? 'hedge' : undefined} />
+        <Kpi label="Protection" value={hedge ? usd(hedge.minTokens) : 'Off'} sub={hedge ? 'if ' + asset + ' ' + (long ? '<' : '>') + ' ' + price(hedge.strike) : 'perp only'} tone={hedge ? 'hedge' : undefined} />
       </div>
       <details className="adv"><summary>Compare expiry scenarios</summary>
       <table className="scn">

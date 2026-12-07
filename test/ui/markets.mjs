@@ -1,25 +1,91 @@
-// Read-only: BTC discovery and chart, pair isolation, local icons and SOL ticket restore.
+// Devnet browser regression. Synthetic Wallet Standard account; no real on-chain writes.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
-
+// Optional public key of a funded test wallet. It lets us run a real devnet
+// preflight, but the synthetic wallet always declines and RPC writes are blocked.
+const preflight = !!process.env.HB_PREFLIGHT_WALLET;
+const owner = process.env.HB_PREFLIGHT_WALLET || '11111111111111111111111111111111';
+const base = process.argv[2] || 'http://127.0.0.1:4217';
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  await page.addInitScript(() => localStorage.setItem('hb.guide.v1', 'seen'));
-  await page.goto(process.argv[2] || 'http://127.0.0.1:4217', { waitUntil: 'domcontentloaded' });
+  let sendAttempts = 0;
+  await page.route(/\/api\/rpc$|^https:\/\/api\.devnet\.solana\.com\/?$/, route => {
+    if (route.request().postData()?.includes('"sendTransaction"')) {
+      sendAttempts++;
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await page.addInitScript(({ owner, preflight }) => {
+    localStorage.setItem('hb.guide.v1', 'seen');
+    localStorage.setItem('hb.wallet', 'Market test wallet');
+    const chains = ['solana:devnet'];
+    const account = { address: owner, publicKey: new Uint8Array(32), chains, features: ['solana:signTransaction'] };
+    const register = api => api.register({
+      version: '1.0.0', name: 'Market test wallet', icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',
+      chains, accounts: [account], features: {
+        'standard:connect': { version: '1.0.0', connect: async () => ({ accounts: [account] }) },
+        'solana:signTransaction': { version: '1.0.0', supportedTransactionVersions: [0], signTransaction: async () => {
+          sessionStorage.setItem('unexpected-signature', '1');
+          throw new Error(preflight ? 'User rejected the request' : 'Unhedged paper orders must not ask for a signature');
+        } },
+      },
+    });
+    window.addEventListener('wallet-standard:app-ready', event => register(event.detail));
+    window.dispatchEvent(new CustomEvent('wallet-standard:register-wallet', { detail: register }));
+  }, { owner, preflight });
+  await page.goto(base, { waitUntil: 'domcontentloaded' });
   assert.equal(await page.getByRole('navigation', { name: 'Market', exact: true }).getByRole('button').count(), 2);
-  await page.getByRole('textbox', { name: 'Position size' }).fill('250');
+  const ticket = page.getByRole('region', { name: 'Order ticket' });
+  const size = ticket.getByRole('textbox', { name: 'Position size' });
+  await size.fill('250');
   await page.getByRole('button', { name: 'BTC/USD', exact: true }).click();
-  assert.equal(await page.getByRole('region', { name: 'Order ticket' }).isVisible(), false);
   await page.getByRole('img', { name: /BTC price chart/ }).waitFor({ timeout: 30_000 });
-  const first = page.locator('.btc-market').first();
-  await first.waitFor({ timeout: 45_000 });
-  const href = await first.getAttribute('href');
-  assert.match(href, /^https:\/\/solscan\.io\/account\/[1-9A-HJ-NP-Za-km-z]{32,44}\?cluster=devnet$/);
-  assert.equal(await page.locator('.asset-switch img').evaluateAll(imgs => imgs.every(img => img.complete && img.naturalWidth)), true);
+  await page.locator('.ticket-pair').filter({ hasText: 'BTC/USD' }).waitFor();
+  assert.equal(await size.inputValue(), '100');
+  const hedge = ticket.getByRole('radio', { name: /^BTC </ });
+  try { await hedge.first().waitFor({ timeout: 45_000 }); }
+  catch (e) { console.error(await ticket.innerText()); throw e; }
+  assert.equal(await ticket.getByRole('radio', { name: /^SOL </ }).count(), 0);
+  assert.equal(await page.locator('.asset-switch:visible img').evaluateAll(imgs => imgs.every(img => img.complete && img.naturalWidth)), true);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (preflight) {
+    await ticket.getByRole('button', { name: /^Open hedged long/ }).click({ timeout: 30_000 });
+    try { await page.getByText('Cancelled', { exact: true }).waitFor({ timeout: 30_000 }); }
+    catch (e) { console.error(await page.getByRole('status').allTextContents()); throw e; }
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('unexpected-signature')), '1');
+    assert.equal(await page.evaluate(owner => localStorage.getItem('hb.paper.BTC.' + owner), owner), null);
+    await page.evaluate(() => sessionStorage.removeItem('unexpected-signature'));
+    console.log('BTC hedge passed devnet simulation; wallet declined and no position was written.');
+  }
+  // TP/SL fields use the BTC entry price and retain independent settings.
+  await ticket.getByRole('checkbox', { name: 'Take profit / Stop loss' }).check();
+  await ticket.getByRole('textbox', { name: 'Take profit price' }).fill('10000000');
+  await ticket.getByRole('button', { name: 'Off', exact: true }).click();
+  await ticket.getByRole('button', { name: /^Open long/ }).click({ timeout: 30_000 });
+  await page.getByRole('table', { name: 'Open positions' }).getByText(/BTC-PERP/).waitFor();
+  const accounts = () => page.evaluate(owner => ({
+    btc: JSON.parse(localStorage.getItem('hb.paper.BTC.' + owner)),
+    sol: JSON.parse(localStorage.getItem('hb.paper.' + owner)),
+    signed: sessionStorage.getItem('unexpected-signature'),
+  }), owner);
+  const opened = await accounts();
+  assert.ok(opened.btc.positions[0].entry > 1000 && opened.btc.positions[0].size > 0 && opened.btc.positions[0].size < 1);
+  assert.equal(opened.btc.positions[0].tp, 10_000_000);
+  assert.equal(opened.sol, null);
   await page.getByRole('button', { name: 'SOL/USD', exact: true }).click();
-  assert.equal(await page.getByRole('textbox', { name: 'Position size' }).inputValue(), '250');
-  console.log('BTC chart, live market cards, icons, and isolated SOL order ticket passed.');
-  console.log('First BTC market:', href);
+  assert.equal(await size.inputValue(), '250');
+  assert.equal(await page.getByRole('table', { name: 'Open positions' }).count(), 0);
+  await page.getByRole('button', { name: 'BTC/USD', exact: true }).click();
+  await page.getByRole('button', { name: 'Close perp', exact: true }).click();
+  await page.getByRole('tab', { name: 'History', exact: true }).click();
+  await page.getByRole('table', { name: 'Trade history' }).getByText(/BTC-PERP/).waitFor();
+  const closed = await accounts();
+  assert.ok(closed.btc.positions[0].exit > 1000);
+  assert.equal(closed.btc.positions[0].exitReason, 'manual');
+  assert.equal(closed.sol, null);
+  assert.equal(closed.signed, null);
+  assert.equal(sendAttempts, 0);
+  console.log('BTC chart, BTC-only hedge quote, TP, paper open/close, history and SOL isolation passed.');
 } finally { await browser.close(); }

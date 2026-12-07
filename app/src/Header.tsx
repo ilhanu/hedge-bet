@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { Avatar, Icon, StatusDot, useCopy, useDismiss } from './ui';
 import { countdown, pct, price, short, usd, usdCompact } from './format';
 import { useDayStats, useFeed, useMarketStats, useNextFunding, useTickDirection } from './market';
-import { CLUSTER, EXPLORER_ADDR } from './config';
+import { CLUSTER, EXPLORER_ADDR, PAPER_PERPS } from './config';
 import type { Asset } from './lib/discover';
 import type { Connected } from './wallet';
 
@@ -15,7 +15,7 @@ export function Header({ asset, onAsset, conn, onConnect, onDisconnect, balance 
   const dir = useTickDirection(last);
   const ref24 = ms?.prevDayMark || stats?.open;
   const change = ref24 && last ? (last - ref24) / ref24 : null;
-  const spread = f.book ? f.book.asks[0].price - f.book.bids[0].price : null;
+  const spread = f.book ? (f.book.asks[0]?.price ?? 0) - (f.book.bids[0]?.price ?? 0) : null;
   return (
     <header className="hdr">
       <div className="hdr-in">
@@ -24,11 +24,11 @@ export function Header({ asset, onAsset, conn, onConnect, onDisconnect, balance 
           <span>Hedge Bet</span>
         </a>
         <nav className="asset-switch" aria-label="Market">
-          {(['SOL', 'BTC'] as const).map(pair => <button type="button" key={pair} aria-label={pair + '/USD'} aria-pressed={asset === pair} onClick={() => onAsset(pair)}>
+          {(['SOL', 'BTC'] as const).filter(pair => PAPER_PERPS || pair === 'SOL').map(pair => <button type="button" key={pair} aria-label={pair + '/USD'} aria-pressed={asset === pair} onClick={() => onAsset(pair)}>
             <img src={pair === 'SOL' ? '/sol.svg' : '/btc.svg'} alt="" width="17" height="17" /> {pair}
           </button>)}
         </nav>
-        {asset === 'SOL' && <div className="tick" aria-label="SOL/USD market">
+        <div className="tick" aria-label={asset + '/USD market'}>
           <span className={'tick-px' + (dir ? ' flash-' + dir : '')} aria-live="off">{price(last)}</span>
           <span className="tick-stats">
             <span><small>24h</small><b className={change == null ? '' : change >= 0 ? 'is-up' : 'is-down'}>{change == null ? '—' : pct(change)}</b></span>
@@ -38,7 +38,7 @@ export function Header({ asset, onAsset, conn, onConnect, onDisconnect, balance 
             <span className="hide-md"><small>Spread</small><b>{spread == null ? '—' : usd(spread, 2)}</b></span>
             <span className="hide-sm"><small>Feed</small><StatusDot status={f.status} /></span>
           </span>
-        </div>}
+        </div>
         <div className="hdr-right">
           <span className="net-pill" title={CLUSTER === 'devnet' ? 'Hedges settle on Solana devnet; perps are paper-traded' : 'Solana mainnet'}><i aria-hidden="true" />{CLUSTER === 'devnet' ? 'Devnet' : 'Mainnet'}</span>
           {conn ? <AccountMenu conn={conn} onDisconnect={onDisconnect} balance={balance} /> : (

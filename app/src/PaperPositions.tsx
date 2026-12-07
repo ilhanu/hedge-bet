@@ -4,7 +4,8 @@ import { useRef, useState } from 'react';
 import { usd, signedUsd, price, until, pct, dateTime } from './format';
 import { closePaper, effectiveLiquidation, equityPnl, nextFunding, open, type PaperAccount, type PaperPosition } from './lib/paper.ts';
 import type { Market } from './lib/plan.ts';
-import { loadPaper, phx, pm, rpc, savePaper, sendIxs, SWAP_CU } from './chain';
+import { loadPaper, pm, rpc, savePaper, sendIxs, SWAP_CU } from './chain';
+import { useAsset, useVenue } from './market';
 import { EXPLORER } from './config';
 import { paysLabel } from './Trade';
 import { dismiss, Spinner, toast } from './ui';
@@ -28,6 +29,8 @@ export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fu
   conn: Connected; account: PaperAccount; markets: Market[]; balances: Balances; mark: number; takerFee: number | null; fundingPerHour: number | null;
   onDone: (msg: string, sig: string | null) => void; onError: (msg: string) => void;
 }) {
+  const asset = useAsset();
+  const { phx } = useVenue();
   const [busy, setBusy] = useState<string | null>(null);
   const locked = useRef(false);
   const owner = conn.account.address;
@@ -44,11 +47,11 @@ export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fu
         Promise.all([phx.book(), takerFee === null ? phx.market().then((m) => m.takerFee) : Promise.resolve(takerFee)]),
         'Phoenix did not return a close quote. Your paper position is still open; try again.',
       );
-      const current = loadPaper(owner);
+      const current = loadPaper(owner, asset);
       const next = closePaper(current, p.id, book, fee);
       if (!next) throw new Error('Not enough Phoenix liquidity to close right now.');
       if (next === current) return; // A trigger or another tab already closed it.
-      savePaper(owner, next);
+      savePaper(owner, next, asset);
       booked = true;
       const done = next.positions.find((x) => x.id === p.id)!;
       onDone('Closed ' + p.side + ' ' + usd(p.size * p.entry) + ' at ' + price(done.exit!) + ' · ' + signedUsd(done.pnl!) + (p.hedge && !sell ? ' · Hedge kept' : ''), null);
@@ -99,12 +102,12 @@ export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fu
         const strike = m?.terms?.strike;
         return (
           <div className="prow" role="row" key={p.id}>
-            <span role="cell" data-label="Market"><span className={'side-tag is-' + p.side}>{p.side === 'long' ? 'Long' : 'Short'}</span> SOL-PERP <small>{Math.round((p.size * p.entry) / p.margin)}x</small></span>
+            <span role="cell" data-label="Market"><span className={'side-tag is-' + p.side}>{p.side === 'long' ? 'Long' : 'Short'}</span> {asset}-PERP <small>{Math.round((p.size * p.entry) / p.margin)}x</small></span>
             <span role="cell" data-label="Size">{usd(p.size * p.entry)}<small>margin {usd(p.margin)}</small></span>
             <span role="cell" data-label="Entry · Mark">{price(p.entry)}<small>{price(mark)}</small></span>
             <span role="cell" data-label="Liq. price" className="is-liq">{price(effectiveLiquidation(p))}</span>
             <span role="cell" data-label="Perp P&L" className={pnl >= 0 ? 'is-up' : 'is-down'}>{mark ? signedUsd(pnl) : "—"}<small>{mark ? (pnl > 0 ? "Profit " : pnl < 0 ? "Loss " : "Flat ") + pct(pnl / p.margin, 1) : "Waiting for mark"}{p.funding ? ' · funding ' + signedUsd(-p.funding) : ''}{fundNext !== null ? ' · next ' + signedUsd(-fundNext, 3) : ''}</small></span>
-            <span role="cell" data-label="Hedge">{p.hedge ? <>{usd(p.hedge.tokens)} if {strike ? paysLabel(p.side, strike) : p.hedge.outcome.toUpperCase()}<small>{m ? (m.resolved ? 'resolved' : until(m.endTs)) : ''}{value !== null ? ' · worth ' + usd(value) : ''}</small></> : <span className="hb-caption">None</span>}</span>
+            <span role="cell" data-label="Hedge">{p.hedge ? <>{usd(p.hedge.tokens)} if {strike ? paysLabel(p.side, strike, asset) : p.hedge.outcome.toUpperCase()}<small>{m ? (m.resolved ? 'resolved' : until(m.endTs)) : ''}{value !== null ? ' · worth ' + usd(value) : ''}</small></> : <span className="hb-caption">None</span>}</span>
             <span role="cell" className="r close-actions">
               <button className="btn btn-sm" disabled={!!busy} onClick={() => close(p)}>{busy === p.id ? <><Spinner /> Quoting exit…</> : 'Close perp'}</button>
               {m && value !== null && value > 0 && <button className="btn btn-sm btn-ghost" disabled={!!busy} title="Closes the paper perp first, then asks your wallet to approve the hedge sale." onClick={() => close(p, m)}>Close + sell hedge</button>}
@@ -118,6 +121,7 @@ export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fu
 }
 
 export function PaperHistory({ account }: { account: PaperAccount }) {
+  const asset = useAsset();
   const closed = account.positions.filter((x) => x.closedAt !== undefined).slice(-25).reverse();
   if (!closed.length) return <Empty title="No closed trades yet" body="Closed and liquidated paper positions are listed here." />;
   return (
@@ -125,7 +129,7 @@ export function PaperHistory({ account }: { account: PaperAccount }) {
       <div className="prow phead" role="row"><span>Market</span><span>Size</span><span>Entry → Exit</span><span>Result</span><span>Closed</span></div>
       {closed.map((p) => (
         <div className="prow" role="row" key={p.id}>
-          <span data-label="Market"><span className={'side-tag is-' + p.side}>{p.side === 'long' ? 'Long' : 'Short'}</span> SOL-PERP</span>
+          <span data-label="Market"><span className={'side-tag is-' + p.side}>{p.side === 'long' ? 'Long' : 'Short'}</span> {asset}-PERP</span>
           <span data-label="Size">{usd(p.size * p.entry)}</span>
           <span data-label="Entry → Exit">{price(p.entry)} → {price(p.exit ?? 0)}</span>
           <span data-label="Result" className={p.liquidated ? 'is-down' : (p.pnl ?? 0) >= 0 ? 'is-up' : 'is-down'}>{p.liquidated ? 'Liquidated' : signedUsd(p.pnl ?? 0)}<small>{p.exitReason === 'tp' ? 'take profit' : p.exitReason === 'sl' ? 'stop loss' : p.liquidated ? 'margin lost' : 'closed'}{p.funding ? ' · funding ' + signedUsd(-p.funding) : ''}</small></span>
@@ -141,6 +145,7 @@ export function Empty({ title, body }: { title: string; body?: string }) {
 }
 
 export function FundingHistory({ account }: { account: PaperAccount }) {
+  const asset = useAsset();
   const rows = account.positions.flatMap((p) => (p.fundingEvents ?? []).map((e) => ({ ...e, side: p.side, id: p.id, notional: p.size * e.mark })))
     .sort((a, b) => b.t - a.t).slice(0, 50);
   if (!rows.length) return <Empty title="No funding payments yet" body="Funding settles every hour at the live Phoenix mainnet rate on open positions: longs pay shorts when the rate is positive." />;
@@ -150,7 +155,7 @@ export function FundingHistory({ account }: { account: PaperAccount }) {
       <div className="prow phead" role="row"><span>Market</span><span>Position</span><span>Rate (1h)</span><span>Payment</span><span>Time</span></div>
       {rows.map((r) => (
         <div className="prow" role="row" key={r.id + r.t}>
-          <span data-label="Market"><span className={'side-tag is-' + r.side}>{r.side === 'long' ? 'Long' : 'Short'}</span> SOL-PERP</span>
+          <span data-label="Market"><span className={'side-tag is-' + r.side}>{r.side === 'long' ? 'Long' : 'Short'}</span> {asset}-PERP</span>
           <span data-label="Position">{usd(r.notional)}</span>
           <span data-label="Rate (1h)">{pct(r.rate, 4)}</span>
           <span data-label="Payment" className={r.amount <= 0 ? 'is-up' : 'is-down'}>{signedUsd(-r.amount, 3)}</span>

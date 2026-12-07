@@ -4,17 +4,18 @@ import { Icon, StatusDot } from './ui';
 import { useFeed } from './market';
 import { BUILD, CLUSTER, FAUCET_URL, PHOENIX_URL, PM_AMM_URL, SOL_FAUCET_URL } from './config';
 
-type Theme = 'night' | 'day';
-function useTheme(): [Theme, () => void] {
+export type Theme = 'night' | 'day';
+export function useTheme(): [Theme, () => void] {
   const initial = (): Theme => (document.documentElement.dataset.theme as Theme) || (matchMedia('(prefers-color-scheme: light)').matches ? 'day' : 'night');
   const [t, setT] = useState<Theme>(initial);
   useEffect(() => { document.documentElement.dataset.theme = t; }, [t]);
   return [t, () => { const n = t === 'night' ? 'day' : 'night'; localStorage.setItem('hb.theme', n); setT(n); }];
 }
 
-export function Footer({ rpcOk, onGuide }: { rpcOk: boolean | null; onGuide: () => void }) {
+export function Footer({ rpcOk, onGuide, theme, toggleTheme }: {
+  rpcOk: boolean | null; onGuide: () => void; theme: Theme; toggleTheme: () => void;
+}) {
   const f = useFeed();
-  const [theme, toggle] = useTheme();
   return (
     <footer className="sbar">
       <div className="sbar-in">
@@ -31,7 +32,7 @@ export function Footer({ rpcOk, onGuide }: { rpcOk: boolean | null; onGuide: () 
         </nav>
         <div className="sbar-end">
           <span className="hide-sm">{CLUSTER === 'devnet' ? 'Devnet demo · no real funds' : 'Not investment advice'} · {BUILD}</span>
-          <button className="ui-iconbtn" onClick={toggle} aria-label={'Switch to ' + (theme === 'night' ? 'light' : 'dark') + ' theme'}><Icon name={theme === 'night' ? 'sun' : 'moon'} size={15} /></button>
+          <button className="ui-iconbtn" onClick={toggleTheme} aria-label={'Switch to ' + (theme === 'night' ? 'light' : 'dark') + ' theme'}><Icon name={theme === 'night' ? 'sun' : 'moon'} size={15} /></button>
         </div>
       </div>
     </footer>

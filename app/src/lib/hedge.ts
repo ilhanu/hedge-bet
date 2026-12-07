@@ -40,10 +40,11 @@ export function walkBook(book: Book, side: Side, size: number, takerFee: number,
   return { side, size, avgPrice, worstPrice: worst, priceLimit, notional: cost, fee: cost * takerFee };
 }
 
-/** USD notional -> SOL perp size, floored to Phoenix base lots (0.01 SOL). The app is priced in USD; the venue trades SOL. */
+/** USD notional -> asset size, floored to Phoenix base lots (defaults to 0.01 SOL). */
 export function sizeFromUsd(usd: number, price: number, lot = 0.01): number {
-  if (!(usd > 0) || !(price > 0)) return 0;
-  return Math.round(Math.floor(usd / price / lot + 1e-9) * lot * 100) / 100;
+  if (![usd, price, lot].every(n => Number.isFinite(n) && n > 0)) return 0;
+  const lots = Math.floor(usd / price / lot + 1e-9);
+  return Number.isSafeInteger(lots) ? Number((lots * lot).toPrecision(15)) : 0;
 }
 
 /** Which outcome token hedges a perp side, given the market strike. Null if the strike is not adverse. */

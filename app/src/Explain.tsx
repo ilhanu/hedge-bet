@@ -3,7 +3,7 @@ import { PAPER_PERPS } from './config';
 
 const steps = [
   ['Set up your wallet', PAPER_PERPS ? 'Connect a devnet wallet. Use Get free test funds for hedge purchases (mUSDC) and network fees (devnet SOL).' : 'Connect a mainnet wallet and fund your Phoenix margin account. Mainnet trades use real funds.'],
-  ['Choose your exposure', 'Pick Long or Short, a dollar size and leverage. Compare your margin and estimated liquidation price before opening.'],
+  ['Choose your exposure', (PAPER_PERPS ? 'Select SOL/USD or BTC/USD. ' : '') + 'Pick Long or Short, a dollar size and leverage. Compare your margin and estimated liquidation price before opening.'],
   ['Review your protection', (PAPER_PERPS ? 'The perp is paper; the hedge is a signed devnet trade. ' : 'The perp and hedge execute together. ') + 'Check the strike, expiry and premium. The hedge pays on the expiry result, not on a price touch. It cannot prevent liquidation.'],
 ];
 

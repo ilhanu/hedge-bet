@@ -23,15 +23,15 @@ export interface TraderInfo {
   children: Child[];           // isolated subaccounts (index >= 1)
 }
 
-export function createPhoenix({ rpcUrl, apiUrl = PHOENIX_API }: { rpcUrl: string; apiUrl?: string }) {
+export function createPhoenix({ rpcUrl, apiUrl = PHOENIX_API, symbol = SYMBOL }: { rpcUrl: string; apiUrl?: string; symbol?: "SOL" | "BTC" }) {
   const client = createPhoenixClient({ apiUrl, rpcUrl, ws: false, exchangeMetadata: { stream: false } });
   const rpc = createSolanaRpc(rpcUrl);
   const ready = client.exchange.ready();
 
   async function market() {
     await ready;
-    const m = client.exchange.market(SYMBOL);
-    if (!m) throw new Error('Phoenix SOL market unavailable');
+    const m = client.exchange.market(symbol);
+    if (!m) throw new Error('Phoenix ' + symbol + ' market unavailable');
     return {
       takerFee: m.takerFee,
       maxLeverage: m.leverageTiers[0]?.maxLeverage ?? 1,
@@ -42,7 +42,7 @@ export function createPhoenix({ rpcUrl, apiUrl = PHOENIX_API }: { rpcUrl: string
   }
 
   async function book(): Promise<Book> {
-    const ob = await client.api.orderbook().getOrderbook(SYMBOL);
+    const ob = await client.api.orderbook().getOrderbook(symbol);
     const lv = (rows: [number, number][]) => rows.map(([price, size]) => ({ price, size }));
     return { bids: lv(ob.bids), asks: lv(ob.asks) };
   }
@@ -100,6 +100,7 @@ export function createPhoenix({ rpcUrl, apiUrl = PHOENIX_API }: { rpcUrl: string
 
   /** Isolated perp entry: [register child] + sync + fund child + IOC that must fill completely. */
   async function buildOpen(p: { owner: string; child: number; isNew: boolean; side: Side; size: number; priceLimit: number; margin: number }): Promise<Instruction[]> {
+    if (symbol !== SYMBOL) throw new Error('BTC is supported for paper perps only.');
     await ready;
     const ixs: Instruction[] = [];
     if (p.isNew) ixs.push(await client.ixs.buildRegisterTrader({ authority: p.owner as any, marginType: MarginType.Isolated, traderPdaIndex: 0, traderSubaccountIndex: p.child }) as Instruction);
@@ -113,6 +114,7 @@ export function createPhoenix({ rpcUrl, apiUrl = PHOENIX_API }: { rpcUrl: string
 
   /** Reduce-only IOC for the whole position, then sweep the child's collateral back to cross. */
   async function buildClose(p: { owner: string; child: number; positionSide: Side; size: number; priceLimit: number }): Promise<Instruction[]> {
+    if (symbol !== SYMBOL) throw new Error('BTC is supported for paper perps only.');
     await ready;
     const size = p.size.toFixed(2);
     const packet = await client.orderPackets.buildMarketOrderPacket({ symbol: SYMBOL as any, side: p.positionSide === 'long' ? PhxSide.Ask : PhxSide.Bid, baseUnits: size, minBaseUnitsToFill: size, priceLimitUsd: p.priceLimit.toFixed(2), orderFlags: OrderFlags.ReduceOnly });

@@ -59,7 +59,7 @@ export function eligible(markets: Market[], side: Side, entry: number, now = Dat
 
 export async function makePlan(phx: Phoenix, pm: PmAmm, markets: Market[], input: Inputs, chosen?: string): Promise<Executable> {
   const mk = await phx.market();
-  if (!mk.active) throw new PlanError('perp-paused', 'Phoenix SOL market is not active right now.');
+  if (!mk.active) throw new PlanError('perp-paused', 'This Phoenix market is not active right now.');
   if (input.leverage < 1 || input.leverage > mk.maxLeverage) throw new PlanError('leverage', 'Leverage must be 1 to ' + mk.maxLeverage + 'x.');
   const fill = walkBook(await phx.book(), input.side, input.size, mk.takerFee, input.slippageBps);
   if (!fill) throw new PlanError('thin-book', 'Not enough Phoenix liquidity for that size.');

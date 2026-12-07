@@ -464,15 +464,7 @@ a { color: var(--hedge); text-underline-offset: 3px; }
 .asset-switch { display: flex; flex: none; gap: 3px; }
 .asset-switch button { display: inline-flex; align-items: center; gap: 5px; background: transparent; padding: 5px 7px; border: 1px solid transparent; border-radius: 8px; font-size: 12px; cursor: pointer; }
 .asset-switch button[aria-pressed="true"] { border-color: var(--line); background: var(--surface-sunken); font-weight: 700; }
-.main.is-btc { grid-template-columns: minmax(0, 1fr); }
-.main > [hidden] { display: none; }
-.btc-panel { display: grid; gap: var(--space-4); min-width: 0; }
-.btc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.btc-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; }
-.btc-markets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 8px; }
-.btc-market { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); text-decoration: none; }
-.btc-market:hover { border-color: var(--hedge); }
-.btc-market span { color: var(--ink-muted); font-size: 12px; }
+.ticket-pair { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; }
 .pos-hedges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 0; font-size: 12px; }
 .hedge-balance { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 4px 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-sunken); cursor: pointer; }
 .hedge-balance span { overflow: hidden; max-width: 130px; text-overflow: ellipsis; white-space: nowrap; }

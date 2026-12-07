@@ -59,17 +59,17 @@ export async function fetchCandles(symbol: string, tf: Timeframe, limit = 300, f
 
 export interface MarketStats { mark: number; oracle: number; prevDayMark: number; openInterest: number; dayVolumeUsd: number; fundingPerHour: number; at: number }
 
-/** Phoenix mainnet market stats. fundingPerHour is a fraction (Phoenix reports percent per hour). */
-export async function fetchStats(symbol: string, fetchImpl: typeof fetch = fetch, apiUrl = PHOENIX_REST): Promise<MarketStats> {
+/** Phoenix mainnet stats for all markets. Phoenix reports funding percent per hour; we use a fraction. */
+export async function fetchStats(fetchImpl: typeof fetch = fetch, apiUrl = PHOENIX_REST): Promise<Record<string, MarketStats>> {
   const r = await fetchImpl(apiUrl + '/v1/markets/stats/latest');
   if (!r.ok) throw new Error('Phoenix stats ' + r.status);
-  const m = ((await r.json()) as any).markets?.find((x: any) => x.symbol === symbol);
-  if (!m) throw new Error('Phoenix stats: no ' + symbol);
-  return {
+  const { markets } = await r.json();
+  if (!Array.isArray(markets)) throw new Error('Phoenix stats: no markets');
+  return Object.fromEntries(markets.filter(m => typeof m?.symbol === 'string').map(m => [m.symbol, {
     mark: Number(m.mark_price), oracle: Number(m.oracle_price), prevDayMark: Number(m.prev_day_mark_price),
     openInterest: Number(m.open_interest), dayVolumeUsd: Number(m.day_volume_usd),
     fundingPerHour: Number(m.current_funding_rate) / 100, at: Number(m.timestamp_ms),
-  };
+  }]));
 }
 
 export interface FeedOptions {
