@@ -88,7 +88,7 @@ export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fu
     <div className="ptable" role="table" aria-label="Open positions">
       <div className="prow phead" role="row">
         <span role="columnheader">Market</span><span role="columnheader">Size</span><span role="columnheader">Entry · Mark</span>
-        <span role="columnheader">Liq. price</span><span role="columnheader">PnL</span><span role="columnheader">Hedge</span><span role="columnheader" className="r">Action</span>
+        <span role="columnheader">Liq. price</span><span role="columnheader">Perp P&amp;L</span><span role="columnheader">Hedge</span><span role="columnheader" className="r">Action</span>
       </div>
       {live.map((p) => {
         const pnl = mark ? equityPnl(p, mark) : 0;
@@ -103,7 +103,7 @@ export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fu
             <span role="cell" data-label="Size">{usd(p.size * p.entry)}<small>margin {usd(p.margin)}</small></span>
             <span role="cell" data-label="Entry · Mark">{price(p.entry)}<small>{price(mark)}</small></span>
             <span role="cell" data-label="Liq. price" className="is-liq">{price(effectiveLiquidation(p))}</span>
-            <span role="cell" data-label="PnL" className={pnl >= 0 ? 'is-up' : 'is-down'}>{signedUsd(pnl)}<small>{pct(pnl / p.margin, 1)}{p.funding ? ' · funding ' + signedUsd(-p.funding) : ''}{fundNext !== null ? ' · next ' + signedUsd(-fundNext, 3) : ''}</small></span>
+            <span role="cell" data-label="Perp P&L" className={pnl >= 0 ? 'is-up' : 'is-down'}>{mark ? signedUsd(pnl) : "—"}<small>{mark ? (pnl > 0 ? "Profit " : pnl < 0 ? "Loss " : "Flat ") + pct(pnl / p.margin, 1) : "Waiting for mark"}{p.funding ? ' · funding ' + signedUsd(-p.funding) : ''}{fundNext !== null ? ' · next ' + signedUsd(-fundNext, 3) : ''}</small></span>
             <span role="cell" data-label="Hedge">{p.hedge ? <>{usd(p.hedge.tokens)} if {strike ? paysLabel(p.side, strike) : p.hedge.outcome.toUpperCase()}<small>{m ? (m.resolved ? 'resolved' : until(m.endTs)) : ''}{value !== null ? ' · worth ' + usd(value) : ''}</small></> : <span className="hb-caption">None</span>}</span>
             <span role="cell" className="r close-actions">
               <button className="btn btn-sm" disabled={!!busy} onClick={() => close(p)}>{busy === p.id ? <><Spinner /> Quoting exit…</> : 'Close perp'}</button>

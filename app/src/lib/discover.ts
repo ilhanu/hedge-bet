@@ -11,7 +11,7 @@ const NUM = String.raw`\$?\s*([0-9][0-9,]*(?:\.[0-9]+)?)`;
 const BELOW = new RegExp(String.raw`(?:\b(?:below|under|less than)\s*|(?:<=?|≤)\s*)` + NUM, 'i');
 const ABOVE = new RegExp(String.raw`(?:\b(?:above|over|more than)\s*|(?:>=?|≥)\s*)` + NUM, 'i');
 // Compact machine names, e.g. "TW:SOL>=65.21:2026-12-07T16:00Z".
-const CODE = /^[A-Z]{1,6}:SOL(>=|<=|>|<)([0-9]+(?:\.[0-9]+)?):\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/;
+const CODE = /^[A-Z]{1,6}:(SOL|BTC)(>=|<=|>|<)([0-9]+(?:\.[0-9]+)?):\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/;
 const AMBIGUOUS = /%|\bby\b|\btouch|\bhits?\b|\breach|\bever\b|\bany ?time\b|\bbetween\b|\band\b|\bor\b/i;
 
 /**
@@ -20,21 +20,22 @@ const AMBIGUOUS = /%|\bby\b|\btouch|\bhits?\b|\breach|\bever\b|\bany ?time\b|\bb
  * Rejects relative, path-dependent or ambiguous names ("-5%", "by Jan 31", "touch", "hit", two
  * conditions) and other assets, so the app never guesses what a market pays on.
  */
-export function parseTerms(name: string): Terms | null {
+export type Asset = "SOL" | "BTC";
+export function parseTerms(name: string, asset: Asset = "SOL"): Terms | null {
   const n = name.trim();
   const code = n.match(CODE);
-  if (code) return { kind: code[1].startsWith('<') ? 'below' : 'above', strike: Number(code[2]) };
-  if (!/^(will\s+)?sol(\/usd)?\b/i.test(n) || AMBIGUOUS.test(n)) return null;
+  if (code) return code[1] === asset && Number(code[3]) > 0 ? { kind: code[2].startsWith('<') ? 'below' : 'above', strike: Number(code[3]) } : null;
+  if (!new RegExp('^(will\\s+)?' + asset + '(/usd)?\\b', 'i').test(n) || AMBIGUOUS.test(n)) return null;
   const b = n.match(BELOW), a = n.match(ABOVE);
   if (!!b === !!a) return null;
   const strike = Number((b ?? a)![1].replace(/,/g, ''));
-  return strike > 0 && strike < 100_000 ? { kind: b ? 'below' : 'above', strike } : null;
+  return strike > 0 && strike < (asset === "BTC" ? 10_000_000 : 100_000) ? { kind: b ? 'below' : 'above', strike } : null;
 }
 
 // Market account layout (Anchor, 443 bytes): authority @8, collateralMint @48, endTs @184 (i64),
 // resolved @312 (bool), name @315 (64 bytes, NUL padded). Verified against the SDK coder.
 const OFF_COLLATERAL = 48n, OFF_RESOLVED = 312n, OFF_NAME = 315n;
-const NAME_PREFIXES = ['SOL', 'Will SOL', 'TW:SOL'];
+export const marketPrefixes = (asset: Asset) => [asset, 'Will ' + asset, 'TW:' + asset];
 const b64 = (s: string) => btoa(s);
 
 /**
@@ -44,9 +45,9 @@ const b64 = (s: string) => btoa(s);
  */
 export type Scan = (prefix: string) => Promise<{ pubkey: string; account: { data: [string, string] } }[]>;
 
-export async function discoverMarkets(rpc: any, pm: PmAmm, collateralMint: string, scan?: Scan): Promise<Market[]> {
+export async function discoverMarkets(rpc: any, pm: PmAmm, collateralMint: string, scan?: Scan, asset: Asset = "SOL"): Promise<Market[]> {
   const seen = new Map<string, Uint8Array>();
-  for (const prefix of NAME_PREFIXES) {
+  for (const prefix of marketPrefixes(asset)) {
     const cached = scan ? await scan(prefix).catch(() => null) : null;
     const rows = cached ?? await rpc.getProgramAccounts(PM_AMM_PROGRAM, {
       encoding: 'base64',
@@ -61,5 +62,5 @@ export async function discoverMarkets(rpc: any, pm: PmAmm, collateralMint: strin
   }
   const markets = pm.decodeRaw([...seen].map(([address, data]) => ({ address, data })));
   const pools = await pm.vaultBalances(markets);
-  return markets.map((m, i) => ({ ...m, terms: parseTerms(m.name), poolUsd: pools[i] / 1e6 }));
+  return markets.map((m, i) => ({ ...m, terms: parseTerms(m.name, asset), poolUsd: pools[i] / 1e6 }));
 }

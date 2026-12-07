@@ -19,8 +19,8 @@ const timeLabel = (t: number, tf: Timeframe) => {
   return d.toISOString().slice(11, 16);
 };
 
-export function PriceChart({ candles, timeframe, onTimeframe, last, overlays, loading }: {
-  candles: Candle[]; timeframe: Timeframe; onTimeframe: (tf: Timeframe) => void; last: number; overlays: Overlays; loading?: boolean;
+export function PriceChart({ candles, timeframe, onTimeframe, last, overlays, loading, symbol = "SOL" }: {
+  candles: Candle[]; timeframe: Timeframe; onTimeframe: (tf: Timeframe) => void; last: number; overlays: Overlays; loading?: boolean; symbol?: "SOL" | "BTC";
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [W, setW] = useState(720);
@@ -102,7 +102,7 @@ export function PriceChart({ candles, timeframe, onTimeframe, last, overlays, lo
           {hc ? <>
             <span>O <b>{price(hc.o)}</b></span><span>H <b>{price(hc.h)}</b></span><span>L <b>{price(hc.l)}</b></span><span>C <b>{price(hc.c)}</b></span>
             {prev && <span className={hc.c >= prev.c ? 'is-up' : 'is-down'}>{pct((hc.c - prev.c) / prev.c)}</span>}
-          </> : <span className="hb-caption">SOL-PERP · Phoenix mark price</span>}
+          </> : <span className="hb-caption">{symbol}/USD · Phoenix mark price</span>}
         </div>
         <div className="seg" role="tablist" aria-label="Timeframe">
           {TIMEFRAMES.map((tf) => <button key={tf} role="tab" aria-selected={tf === timeframe} onClick={() => onTimeframe(tf)}>{tf}</button>)}
@@ -112,7 +112,7 @@ export function PriceChart({ candles, timeframe, onTimeframe, last, overlays, lo
         {!geo ? (
           <div className="pc-empty" style={{ height: H }}>{loading === false ? 'No price data yet' : <span className="skeleton-text">Loading live prices…</span>}</div>
         ) : (
-          <svg viewBox={'0 0 ' + W + ' ' + H} width="100%" height={H} role="img" aria-label={'SOL price chart, ' + timeframe + ' candles, last ' + price(last)}
+          <svg viewBox={'0 0 ' + W + ' ' + H} width="100%" height={H} role="img" aria-label={symbol + ' price chart, ' + timeframe + ' candles, last ' + price(last)}
             onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
             {geo.ticks.map((v) => (
               <g key={v} className="pc-grid">
@@ -152,7 +152,7 @@ export function PriceChart({ candles, timeframe, onTimeframe, last, overlays, lo
           </svg>
         )}
       </div>
-      <p className="pc-note hb-caption">Phoenix SOL-PERP mark price, {timeframe} candles, streamed live.{overlays.strike ? ' Shaded: where your hedge pays at expiry.' : ''}</p>
+      <p className="pc-note hb-caption">Phoenix {symbol}/USD mark price, {timeframe} candles, streamed live.{overlays.strike ? ' Shaded: where your hedge pays at expiry.' : ''}</p>
     </div>
   );
 }

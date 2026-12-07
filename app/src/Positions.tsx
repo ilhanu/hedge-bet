@@ -68,7 +68,7 @@ export function PhoenixOpen({ conn, children, markets, balances, mark, onDone, o
   if (!open.length) return <Empty title="No open positions" body="Open a trade from the ticket. It shows up here with live PnL." />;
   return (
     <div className="ptable is-phx" role="table" aria-label="Open positions">
-      <div className="prow phead" role="row"><span>Market</span><span>Size</span><span>Entry · Mark</span><span>PnL</span><span>Hedge</span><span className="r">Action</span></div>
+      <div className="prow phead" role="row"><span>Market</span><span>Size</span><span>Entry · Mark</span><span>Perp P&amp;L</span><span>Hedge</span><span className="r">Action</span></div>
       {open.map((c) => {
         const side = c.size > 0 ? 'long' : 'short';
         const pnl = (mark - c.entry) * c.size;
@@ -80,7 +80,7 @@ export function PhoenixOpen({ conn, children, markets, balances, mark, onDone, o
             <span data-label="Market"><span className={'side-tag is-' + side}>{side === 'long' ? 'Long' : 'Short'}</span> SOL-PERP <small>#{c.index}</small></span>
             <span data-label="Size">{usd(Math.abs(c.size) * (mark || c.entry))}<small>margin {usd(c.collateral)}</small></span>
             <span data-label="Entry · Mark">{price(c.entry)}<small>{price(mark)}</small></span>
-            <span data-label="PnL" className={pnl >= 0 ? 'is-up' : 'is-down'}>{signedUsd(pnl)}</span>
+            <span data-label="Perp P&L" className={pnl >= 0 ? 'is-up' : 'is-down'}>{mark ? signedUsd(pnl) : "—"}<small>{!mark ? "Waiting for mark" : pnl > 0 ? "Profit" : pnl < 0 ? "Loss" : "Flat"}</small></span>
             <span data-label="Hedge">{m ? <>{usd(held)} payout<small>{m.name}</small></> : <span className="hb-caption">None</span>}</span>
             <span className="r close-actions">
               <button className="btn btn-sm" disabled={!!busy} onClick={() => closePosition(c)}>{busy === 'c' + c.index ? <><Spinner /> Closing</> : 'Close perp'}</button>

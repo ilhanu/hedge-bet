@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { Wallet } from '@wallet-standard/base';
 import { usd } from './format';
 import { Trade } from './Trade';
+import { Bitcoin } from './Bitcoin';
+import type { Asset } from './lib/discover';
 import { Header } from './Header';
 import { Explain } from './Explain';
 import { Footer } from './Footer';
@@ -42,6 +44,7 @@ export function App() {
   const [balances, setBalances] = useState<Balances>({});
   const [rpcOk, setRpcOk] = useState<boolean | null>(null);
   const [plan, setPlan] = useState<Executable | null>(null);
+  const [asset, setAsset] = useState<Asset>("SOL");
   const [chartTab, setChartTab] = useState<'price' | 'payoff' | 'book'>('price');
   const [posTab, setPosTab] = useState<'open' | 'history' | 'funding' | 'tokens'>('open');
   const [takerFee, setTakerFee] = useState<number | null>(null);
@@ -212,15 +215,16 @@ export function App() {
   const needsSetup = PAPER_PERPS && usdc !== null && sol !== null && (!usdcOk || !solOk);
   const margin = PAPER_PERPS ? paper?.balance ?? 0 : trader?.collateral ?? 0;
   const openCount = PAPER_PERPS ? (paper ? openPositions(paper).length : 0) : trader?.children.filter((c) => c.size !== 0).length ?? 0;
-  const tokenCount = holdingsOf(markets, balances).length;
+  const holdings = holdingsOf(markets, balances);
+  const tokenCount = holdings.length;
   const chance = plan?.market ? payChance(plan.market, plan.perp.side, plan.perp.avgPrice) : null;
   const overlays = plan ? { entry: plan.perp.avgPrice, liquidation: plan.perp.liquidation, strike: plan.hedge?.strike, paysBelow: plan.perp.side === 'long', strikeNote: chance !== null ? Math.round(chance * 100) + '% chance' : undefined } : {};
   const equity = paper && mark ? paper.balance + openPositions(paper).reduce((a, p) => a + p.margin + equityPnl(p, mark), 0) : null;
 
   return (
     <div className="shell">
-      <a className="skip" href="#ticket">Skip to order ticket</a>
-      <Header conn={conn} onConnect={() => setModal(true)} onDisconnect={leave} balance={usdc} />
+      {asset === "SOL" && <a className="skip" href="#ticket">Skip to order ticket</a>}
+      <Header asset={asset} onAsset={setAsset} conn={conn} onConnect={() => setModal(true)} onDisconnect={leave} balance={usdc} />
       {PAPER_PERPS && notice && (
         <div className="banner" role="note">
           <Icon name="info" size={16} />
@@ -234,8 +238,9 @@ export function App() {
           <span><strong>Live Phoenix prices interrupted.</strong> Reconnecting… Quotes fall back to the last REST snapshot; liquidations and TP/SL catch up once prices return.</span>
         </div>
       )}
-      <main className="main" ref={mainRef}>
-        <div className="col-main">
+      <main className={"main" + (asset === "BTC" ? " is-btc" : "")} ref={mainRef}>
+        {asset === "BTC" && <Bitcoin />}
+        <div className="col-main" hidden={asset !== "SOL"}>
           <section className="card chart-card" aria-label="Chart">
             <div className="card-head">
               <div className="tabs" role="tablist">
@@ -265,6 +270,14 @@ export function App() {
               </div>
               {conn && PAPER_PERPS && equity !== null && <span className="hb-caption">Paper equity <b className="num">{usd(equity)}</b></span>}
             </div>
+            {conn && posTab === 'open' && <div className="pos-hedges">
+              <strong>Hedge balances</strong>
+              {holdings.length ? <>{holdings.slice(0, 3).map(h => <button key={h.market.address + h.outcome}
+                type="button" className="hedge-balance" title={h.market.name} onClick={() => setPosTab('tokens')}>
+                <span>{h.market.name}</span> <b>{(h.amount / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 })} {h.outcome.toUpperCase()}</b>
+              </button>)}{holdings.length > 3 && <button className="guide-link" onClick={() => setPosTab('tokens')}>+{holdings.length - 3} more</button>}</>
+              : <span className="hb-caption">{rpcOk === false ? 'Balances unavailable' : 'No tokens shown'}</span>}
+            </div>}
             {!conn ? (
               <div className="empty">
                 <strong>{restoring ? 'Restoring your wallet…' : 'Connect a wallet to see your positions'}</strong>
@@ -312,7 +325,7 @@ export function App() {
           )}
         </div>
 
-        <aside className="col-side" id="ticket">
+        <aside className="col-side" id="ticket" hidden={asset !== "SOL"}>
           <Trade markets={markets} conn={conn} margin={margin} usdc={usdc} sol={sol} onDone={done} onError={fail} onConnect={() => setModal(true)}
             onFaucet={getTestUsdc} faucetBusy={faucetBusy} onPlan={setPlan} />
         </aside>

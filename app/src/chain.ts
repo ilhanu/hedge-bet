@@ -38,6 +38,8 @@ const scanViaApi = async (prefix: string) => {
 };
 
 /** Open SOL markets found on chain, plus any extra markets we hold positions in (e.g. expired ones to claim). */
+export const loadBitcoinMarkets = () => discoverMarkets(rpc, pm, COLLATERAL_MINT, scanViaApi, 'BTC');
+
 export async function loadMarkets(extra: string[] = []): Promise<Market[]> {
   const found = await discoverMarkets(rpc, pm, COLLATERAL_MINT, scanViaApi);
   const missing = extra.filter((a) => !found.some((m) => m.address === a));

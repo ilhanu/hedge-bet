@@ -69,3 +69,11 @@ test('suggestion skips pools that cannot fill the requested cover, without repla
   assert.equal(reviewed.hedge, null);
   assert.match(reviewed.note, /cannot quote/);
 });
+
+test('BTC market terms are isolated from the SOL hedge planner', () => {
+  assert.deepEqual(parseTerms('BTC > $105,000 on Dec 9 20:00 UTC', 'BTC'), { kind: 'above', strike: 105000 });
+  assert.deepEqual(parseTerms('TW:BTC<=48000:2026-12-09T20:00Z', 'BTC'), { kind: 'below', strike: 48000 });
+  assert.equal(parseTerms('BTC > $48,000 at 2026-12-09'), null);
+  assert.equal(parseTerms('TW:SOL>=67:2026-12-09T20:00Z', 'BTC'), null);
+  assert.equal(parseTerms('BTC above $48,000 by Friday', 'BTC'), null);
+});

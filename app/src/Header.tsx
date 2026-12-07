@@ -3,9 +3,10 @@ import { Avatar, Icon, StatusDot, useCopy, useDismiss } from './ui';
 import { countdown, pct, price, short, usd, usdCompact } from './format';
 import { useDayStats, useFeed, useMarketStats, useNextFunding, useTickDirection } from './market';
 import { CLUSTER, EXPLORER_ADDR } from './config';
+import type { Asset } from './lib/discover';
 import type { Connected } from './wallet';
 
-export function Header({ conn, onConnect, onDisconnect, balance }: { conn: Connected | null; onConnect: () => void; onDisconnect: () => void; balance: number | null }) {
+export function Header({ asset, onAsset, conn, onConnect, onDisconnect, balance }: { asset: Asset; onAsset: (asset: Asset) => void; conn: Connected | null; onConnect: () => void; onDisconnect: () => void; balance: number | null }) {
   const f = useFeed();
   const stats = useDayStats();
   const ms = useMarketStats();
@@ -22,8 +23,12 @@ export function Header({ conn, onConnect, onDisconnect, balance }: { conn: Conne
           <img src="/favicon.svg" alt="" width={26} height={26} />
           <span>Hedge Bet</span>
         </a>
-        <div className="tick" aria-label="SOL-PERP market">
-          <span className="tick-sym"><span className="tick-coin" aria-hidden="true">◎</span>SOL-PERP</span>
+        <nav className="asset-switch" aria-label="Market">
+          {(['SOL', 'BTC'] as const).map(pair => <button type="button" key={pair} aria-label={pair + '/USD'} aria-pressed={asset === pair} onClick={() => onAsset(pair)}>
+            <img src={pair === 'SOL' ? '/sol.svg' : '/btc.svg'} alt="" width="17" height="17" /> {pair}
+          </button>)}
+        </nav>
+        {asset === 'SOL' && <div className="tick" aria-label="SOL/USD market">
           <span className={'tick-px' + (dir ? ' flash-' + dir : '')} aria-live="off">{price(last)}</span>
           <span className="tick-stats">
             <span><small>24h</small><b className={change == null ? '' : change >= 0 ? 'is-up' : 'is-down'}>{change == null ? '—' : pct(change)}</b></span>
@@ -33,7 +38,7 @@ export function Header({ conn, onConnect, onDisconnect, balance }: { conn: Conne
             <span className="hide-md"><small>Spread</small><b>{spread == null ? '—' : usd(spread, 2)}</b></span>
             <span className="hide-sm"><small>Feed</small><StatusDot status={f.status} /></span>
           </span>
-        </div>
+        </div>}
         <div className="hdr-right">
           <span className="net-pill" title={CLUSTER === 'devnet' ? 'Hedges settle on Solana devnet; perps are paper-traded' : 'Solana mainnet'}><i aria-hidden="true" />{CLUSTER === 'devnet' ? 'Devnet' : 'Mainnet'}</span>
           {conn ? <AccountMenu conn={conn} onDisconnect={onDisconnect} balance={balance} /> : (

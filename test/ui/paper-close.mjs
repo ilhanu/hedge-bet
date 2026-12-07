@@ -42,6 +42,8 @@ try {
     window.dispatchEvent(new CustomEvent('wallet-standard:register-wallet', { detail: register }));
   }, owner);
   await page.goto(process.argv[2] || 'http://127.0.0.1:4173', { waitUntil: 'domcontentloaded' });
+  await page.getByText('Hedge balances', { exact: true }).waitFor();
+  await page.getByRole('table', { name: 'Open positions' }).getByText(/^Profit /).waitFor();
   await page.getByRole('button', { name: 'Close perp', exact: true }).click();
   await page.getByText('No open positions', { exact: true }).waitFor({ timeout: 12_000 });
   await page.getByRole('tab', { name: 'History', exact: true }).click();

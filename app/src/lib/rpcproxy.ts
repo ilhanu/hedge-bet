@@ -129,7 +129,7 @@ export async function upstreamHealth(upstreams: string[], f: typeof fetch = fetc
   }));
 }
 
-export const SCAN_PREFIXES = ['SOL', 'Will SOL', 'TW:SOL'];
+export const SCAN_PREFIXES = ['SOL', 'Will SOL', 'TW:SOL', 'BTC', 'Will BTC', 'TW:BTC'];
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /**

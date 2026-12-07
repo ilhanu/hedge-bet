@@ -76,7 +76,7 @@ test('rpc proxy: identical market scans are served from a short cache with the c
 
 test('scanMarkets: validates input, falls through failing upstreams, returns rows', async () => {
   const mint = '3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ';
-  assert.equal((await scanMarkets(['https://a'], 'BTC', mint)).status, 400);
+  assert.equal((await scanMarkets(['https://a'], 'ETH', mint)).status, 400);
   assert.equal((await scanMarkets(['https://a'], 'SOL', 'nope')).status, 400);
   const seen = [];
   const f = async (u, init) => { seen.push(u); const b = JSON.parse(init.body); assert.equal(b.method, 'getProgramAccounts'); return u === 'https://bad' ? new Response('x', { status: 403 }) : new Response(JSON.stringify({ result: [{ pubkey: 'p' }] }), { status: 200 }); };
