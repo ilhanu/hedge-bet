@@ -42,9 +42,9 @@ export function createLimiter(limit: number, windowMs: number, now = () => Date.
   };
 }
 
-export interface ProxyOptions { upstreams: string[]; fetch?: typeof fetch; limiter?: (key: string) => boolean }
+export interface ProxyOptions { upstreams: string[]; fetch?: typeof fetch; limiter?: (key: string) => boolean; timeoutMs?: number }
 
-export function createRpcProxy({ upstreams, fetch: f = fetch, limiter = createLimiter(60, 10_000) }: ProxyOptions) {
+export function createRpcProxy({ upstreams, fetch: f = fetch, limiter = createLimiter(60, 10_000), timeoutMs = 4000 }: ProxyOptions) {
   if (!upstreams.length) throw new Error('rpc proxy: no upstreams configured');
   let current = 0, since = 0;
   // Every visitor runs the same market scan: serve identical getProgramAccounts calls from a short cache.
@@ -73,7 +73,7 @@ export function createRpcProxy({ upstreams, fetch: f = fetch, limiter = createLi
     let last: { status: number; text: string } | null = null;
     for (const i of order) {
       try {
-        const r = await f(upstreams[i], { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+        const r = await f(upstreams[i], { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(timeoutMs) });
         const text = await r.text();
         if (!r.ok) { if (i === current) { current = (i + 1) % upstreams.length; since = Date.now(); } last = { status: 502, text }; continue; }
         const codes = [JSON.parse(text)].flat().map((x: any) => Number(x?.error?.code)).filter((x) => !Number.isNaN(x));

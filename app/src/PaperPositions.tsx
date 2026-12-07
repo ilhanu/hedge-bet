@@ -1,19 +1,30 @@
-// Paper perps (devnet). Closing sells the linked hedge first (a real devnet tx), then books the perp
-// exit at the live Phoenix price.
+// Paper perps (devnet). A close only needs Phoenix prices. A hedge is an independent devnet asset
+// and can be sold or claimed from Hedge tokens.
 import { useState } from 'react';
 import { usd, signedUsd, price, until, pct, dateTime } from './format';
 import { closePaper, effectiveLiquidation, equityPnl, nextFunding, open, type PaperAccount, type PaperPosition } from './lib/paper.ts';
 import type { Market } from './lib/plan.ts';
-import { loadPaper, phx, pm, savePaper, sendIxs, SWAP_CU } from './chain';
+import { loadPaper, phx, pm, savePaper } from './chain';
 import { paysLabel } from './Trade';
 import { Spinner } from './ui';
 import type { Connected } from './wallet';
 
-const SLIPPAGE_BPS = 100;
 type Balances = Record<string, { yes: number; no: number }>;
 
-export function PaperOpen({ conn, account, markets, balances, mark, fundingPerHour, onDone, onError }: {
-  conn: Connected; account: PaperAccount; markets: Market[]; balances: Balances; mark: number; fundingPerHour: number | null;
+async function exitQuote(takerFee: number | null) {
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.all([phx.book(), takerFee === null ? phx.market().then((m) => m.takerFee) : Promise.resolve(takerFee)]),
+      new Promise<never>((_, reject) => {
+        deadline = setTimeout(() => reject(new Error('Phoenix did not return a close quote. Your paper position is still open; try again.')), 8000);
+      }),
+    ]);
+  } finally { clearTimeout(deadline); }
+}
+
+export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fundingPerHour, onDone, onError }: {
+  conn: Connected; account: PaperAccount; markets: Market[]; balances: Balances; mark: number; takerFee: number | null; fundingPerHour: number | null;
   onDone: (msg: string, sig: string | null) => void; onError: (msg: string) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -24,20 +35,14 @@ export function PaperOpen({ conn, account, markets, balances, mark, fundingPerHo
   async function close(p: PaperPosition) {
     setBusy(p.id);
     try {
-      let sig: string | null = null;
-      const m = p.hedge && markets.find((x) => x.address === p.hedge!.market);
-      // Read the hedge balance fresh for this one market: the shared balance map may be stale or unavailable.
-      const held = m ? ((await pm.balances(owner, [m]).catch(() => balances))[m.address]?.[p.hedge!.outcome] ?? 0) : 0;
-      if (m && held > 0 && !m.resolved && m.endTs - now > 60) {
-        const out = pm.quoteSell(m, p.hedge!.outcome, held);
-        sig = await sendIxs(conn, await pm.buildSwap(owner, m, p.hedge!.outcome === 'yes' ? 'yesToUsdc' : 'noToUsdc', held, pm.minOut(out, SLIPPAGE_BPS)), SWAP_CU);
-      }
-      const mk = await phx.market();
-      const next = closePaper(loadPaper(owner), p.id, await phx.book(), mk.takerFee);
-      if (!next) throw new Error('Not enough Phoenix liquidity to close right now.' + (sig ? ' The hedge was already sold.' : ''));
+      const [book, fee] = await exitQuote(takerFee);
+      const current = loadPaper(owner);
+      const next = closePaper(current, p.id, book, fee);
+      if (!next) throw new Error('Not enough Phoenix liquidity to close right now.');
+      if (next === current) return; // A trigger or another tab already closed it.
       savePaper(owner, next);
       const done = next.positions.find((x) => x.id === p.id)!;
-      onDone('Closed ' + p.side + ' ' + usd(p.size * p.entry) + ' at ' + price(done.exit!) + ' · ' + signedUsd(done.pnl!) + (sig ? ', hedge sold' : ''), sig);
+      onDone('Closed ' + p.side + ' ' + usd(p.size * p.entry) + ' at ' + price(done.exit!) + ' · ' + signedUsd(done.pnl!) + (p.hedge ? ' · No hedge sale; check Hedge tokens' : ''), null);
     } catch (e) { onError((e as Error).message); } finally { setBusy(null); }
   }
 
@@ -64,7 +69,8 @@ export function PaperOpen({ conn, account, markets, balances, mark, fundingPerHo
             <span role="cell" data-label="PnL" className={pnl >= 0 ? 'is-up' : 'is-down'}>{signedUsd(pnl)}<small>{pct(pnl / p.margin, 1)}{p.funding ? ' · funding ' + signedUsd(-p.funding) : ''}{fundNext !== null ? ' · next ' + signedUsd(-fundNext, 3) : ''}</small></span>
             <span role="cell" data-label="Hedge">{p.hedge ? <>{usd(p.hedge.tokens)} if {strike ? paysLabel(p.side, strike) : p.hedge.outcome.toUpperCase()}<small>{m ? (m.resolved ? 'resolved' : until(m.endTs)) : ''}{value !== null ? ' · worth ' + usd(value) : ''}</small></> : <span className="hb-caption">None</span>}</span>
             <span role="cell" className="r">
-              <button className="btn btn-sm" disabled={!!busy} onClick={() => close(p)}>{busy === p.id ? <><Spinner /> Closing</> : value !== null ? 'Close + sell hedge' : 'Close'}</button>
+              <button className="btn btn-sm" disabled={!!busy} onClick={() => close(p)}>{busy === p.id ? <><Spinner /> Quoting exit…</> : 'Close perp'}</button>
+              {p.hedge && <small>Does not sell the hedge</small>}
             </span>
           </div>
         );

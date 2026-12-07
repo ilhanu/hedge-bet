@@ -36,6 +36,24 @@ test('proxy rate limits per client and rejects junk', async () => {
   assert.equal((await h('POST', '{bad', 'z')).status, 400);
 });
 
+test('proxy abandons a stalled upstream and uses the next provider', async () => {
+  const seen = [];
+  const watchdog = setTimeout(() => {}, 1000); // AbortSignal.timeout uses an unref'd timer in Node.
+  try {
+    const h = createRpcProxy({
+      upstreams: ['https://stalled', 'https://healthy'], timeoutMs: 20,
+      fetch: async (url, { signal }) => {
+        seen.push(url);
+        if (url.endsWith('healthy')) return ok(42);
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      },
+    });
+    const r = await h('POST', call('getSlot'), 'ip');
+    assert.equal(JSON.parse(r.text).result, 42);
+    assert.deepEqual(seen, ['https://stalled', 'https://healthy']);
+  } finally { clearTimeout(watchdog); }
+});
+
 test('upstreams from env keep order: OrbitFlare then Helius', () => {
   const pub = 'https://api.devnet.solana.com';
   assert.deepEqual(upstreamsFromEnv({ ORBITFLARE_RPC_URL: 'a', HELIUS_RPC_URL: 'b' }), ['a', 'b', pub]);

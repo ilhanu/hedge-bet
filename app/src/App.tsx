@@ -254,7 +254,7 @@ export function App() {
                 {!restoring && <button className="btn btn-primary" onClick={() => setModal(true)}><Icon name="wallet" size={16} /> Connect wallet</button>}
               </div>
             ) : posTab === 'open' ? (
-              PAPER_PERPS ? (paper && <PaperOpen conn={conn} account={paper} markets={markets} balances={balances} mark={mark} fundingPerHour={stats?.fundingPerHour ?? null} onDone={done} onError={fail} />)
+              PAPER_PERPS ? (paper && <PaperOpen conn={conn} account={paper} markets={markets} balances={balances} mark={mark} takerFee={takerFee} fundingPerHour={stats?.fundingPerHour ?? null} onDone={done} onError={fail} />)
                 : <PhoenixOpen conn={conn} children={trader?.children ?? []} markets={markets} balances={balances} mark={mark} onDone={done} onError={fail} />
             ) : posTab === 'history' && paper ? <PaperHistory account={paper} />
               : posTab === 'funding' && paper ? <FundingHistory account={paper} />

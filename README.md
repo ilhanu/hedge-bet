@@ -105,8 +105,9 @@ at the live price.
    The suggested market balances pool depth, strike, implied chance and expiry, and must quote the requested cover.
    It isn't necessarily the cheapest. Choose another market or turn cover off if you prefer.
 4. The app re-quotes the reviewed market without substituting a different contract, then simulates before signing.
-5. Close the perp, sell the hedge while its market is trading, or hold the hedge to expiry and claim after settlement.
-   Use **Quick start** in the footer to replay onboarding.
+5. On devnet, **Close perp** records the paper exit at the Phoenix book without waiting for Solana.
+   To sell the hedge separately, open **Hedge tokens** and sign the devnet sale, or hold to expiry and claim
+   after settlement. Use **Quick start** in the footer to replay onboarding.
 
 Run the read-only browser smoke against the demo or a local preview with
 `CHROME_BIN=/path/to/chromium node test/ui/ticket.mjs https://hedge-bet.vercel.app`.
