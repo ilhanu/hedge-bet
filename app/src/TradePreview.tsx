@@ -41,7 +41,7 @@ export function TradePreview({ plan, stale }: { plan: Executable | null; stale: 
   if (!plan) {
     return (
       <div className="pv is-empty" aria-live="polite">
-        <div className="kpis"><Kpi label="You put in" value="—" /><Kpi label="Liquidation" value="—" /><Kpi label="Protection" value="—" /></div>
+        <div className="kpis"><Kpi label="Upfront total" value="—" /><Kpi label="Liquidation" value="—" /><Kpi label="Hedge payout" value="—" /></div>
       </div>
     );
   }
@@ -75,9 +75,9 @@ export function TradePreview({ plan, stale }: { plan: Executable | null; stale: 
   return (
     <div className={'pv' + (stale ? ' is-stale' : '')} aria-live="polite" aria-busy={stale}>
       <div className="kpis">
-        <Kpi label="You put in" value={usd(total)} sub={'margin ' + usd(perp.margin) + (hedge ? ' + protection ' + usd(hedge.premium) : '')} />
+        <Kpi label="Upfront total" value={usd(total)} sub={usd(perp.margin) + ' margin' + (hedge ? ' + ' + usd(hedge.premium) + ' premium' : '') + ' + ' + usd(perp.fee) + ' entry fee'} />
         <Kpi label="Liquidation" value={price(perp.liquidation)} sub={pct(liqAway, 1) + ' from entry'} tone="liq" />
-        <Kpi label="Protection" value={hedge ? usd(hedge.minTokens) : 'Off'} sub={hedge ? 'if ' + asset + ' ' + (long ? '<' : '>') + ' ' + price(hedge.strike) : 'perp only'} tone={hedge ? 'hedge' : undefined} />
+        <Kpi label="Hedge payout" value={hedge ? usd(hedge.minTokens) : 'Off'} sub={hedge ? 'if ' + asset + ' ' + (long ? '<' : '>') + ' ' + price(hedge.strike) + ' at expiry' : 'perp only'} tone={hedge ? 'hedge' : undefined} />
       </div>
       <details className="adv"><summary>Compare expiry scenarios</summary>
       <table className="scn">

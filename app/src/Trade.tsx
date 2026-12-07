@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DS } from './ds';
 import { usd, usdCompact, price, dateTime, signedUsd, pct } from './format';
-import { makePlan, PlanError, eligible, MAX_SUGGESTIONS, type Executable, type Market } from './lib/plan.ts';
+import { makePlan, orderLimit, planFromBook, PlanError, eligible, MAX_SUGGESTIONS, type Executable, type Market, type OrderLimit } from './lib/plan.ts';
 import { hedgeOutcome, sizeFromUsd, upfront, type Side } from './lib/hedge.ts';
 import { checkTriggers } from './lib/paper.ts';
 import { executeOpen, pm } from './chain';
@@ -17,9 +17,10 @@ import type { Connected } from './wallet';
 
 const { SideToggle } = DS;
 const SIZES = [50, 100, 250, 500, 1000];
-const LEVERAGE = [1, 2, 3, 5, 10];
+const LEVERAGE_CAP = 10;
 const HEDGES = [0, 25, 50, 75, 100];
 const STAGES: Record<string, string> = { preparing: 'Re-quoting…', simulating: 'Simulating…', signing: 'Approve in wallet…', sending: 'Sending…', confirming: 'Confirming…' };
+const LIMIT_LABEL = { ticket: 'order cap', book: 'order-book depth', margin: 'available margin', market: 'hedge market depth', usdc: 'wallet USDC for the hedge' };
 
 export const paysLabel = (side: Side, strike: number, asset: Asset = 'SOL') => asset + ' ' + (side === 'long' ? '<' : '>') + ' ' + price(strike);
 /** Market-implied chance that a hedge market pays for this side (outcome token price). */
@@ -44,7 +45,8 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   const ref = f.mid || f.mark;
   const [side, setSide] = useState<Side>('long');
   const [sizeUsd, setSizeUsd] = useState('100');
-  const [leverage, setLeverage] = useState(3);
+  const [requestedLeverage, setLeverage] = useState(3);
+  const [maxLeverage, setMaxLeverage] = useState(LEVERAGE_CAP);
   const [hedgePct, setHedgePct] = useState(50);
   const [slippage, setSlippage] = useState(100);
   const [chosen, setChosen] = useState<string>('');
@@ -54,6 +56,8 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   const [sl, setSl] = useState('');
   const [plan, setPlan] = useState<Executable | null>(null);
   const [planKey, setPlanKey] = useState('');
+  const [limit, setLimit] = useState<OrderLimit | null>(null);
+  const [limitAt, setLimitAt] = useState('');
   const [pickOpen, setPickOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [stage, setStage] = useState<string | null>(null);
@@ -61,37 +65,52 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   const seq = useRef(0);
 
   const usdNum = Number(sizeUsd.replace(/[,$\s]/g, ''));
+  const leverage = Math.min(requestedLeverage, maxLeverage);
   const size = ref && lotSize ? sizeFromUsd(usdNum, ref, lotSize) : 0;
   const minUsd = ref ? Math.ceil(ref * (lotSize ?? 0) * 100) / 100 : 1;
   const maxUsd = ref ? (asset === "SOL" ? Math.floor(ref * 500) : 30_000) : 0;
-  const buyingPower = conn ? Math.max(0, margin * 0.98) * leverage : 0; // keep ~2% for fees
   const sizeError = !sizeUsd ? 'Enter a position size.' : !(usdNum > 0) ? 'Enter a valid amount.' : ref && usdNum < minUsd ? 'Minimum size is ' + usd(minUsd) + '.' : ref && usdNum > maxUsd ? 'Maximum size is ' + usdCompact(maxUsd) + '.' : null;
-  const inputs = { side, size: size, leverage, hedgePct, slippageBps: slippage };
+  const inputs = { side, size, leverage, hedgePct, slippageBps: slippage };
   const key = side + '|' + size + '|' + leverage + '|' + hedgePct + '|' + slippage + '|' + chosen + '|' + markets.length;
-  const sizePct = buyingPower > 0 ? Math.min(100, Math.round((usdNum / buyingPower) * 100)) : 0;
+  const limitKey = [conn?.account.address, margin, usdc, side, leverage, hedgePct, slippage, chosen, markets.length].join('|');
+  const currentLimit = limitAt === limitKey ? limit : null;
+  const canUseMax = !!currentLimit?.usd && (hedgePct === 0 || usdc !== null);
 
   async function refresh() {
     const n = ++seq.current;
-    if (!active || sizeError || !size) { setPlan(null); setProblem(null); return; }
+    if (!active || !ref || !lotSize) { setPlan(null); setProblem(null); setLimit(null); return; }
     try {
-      const p = await makePlan(phx, pm, markets, inputs, chosen || undefined);
-      if (n === seq.current) { setPlan(p); setPlanKey(key); setProblem(null); }
+      const [mk, book] = await Promise.all([phx.market(), phx.book()]);
+      if (n !== seq.current) return;
+      const ceiling = Math.max(1, Math.min(LEVERAGE_CAP, Math.floor(mk.maxLeverage)));
+      setMaxLeverage(ceiling);
+      if (leverage > ceiling) return; // recalculate against the new venue limit
+      let p: Executable | null = null, reason: string | null = null;
+      if (!sizeError && size > 0) {
+        try { p = planFromBook(mk, book, pm, markets, inputs, chosen || undefined); }
+        catch (e) { reason = e instanceof PlanError ? e.message : String((e as Error).message ?? e); }
+      }
+      setPlan(p); setPlanKey(key); setProblem(reason);
+      setLimit(conn ? orderLimit(mk, book, pm, markets, inputs, { reference: ref, ceilingUsd: maxUsd, margin, usdc }, chosen || p?.market?.address) : null);
+      setLimitAt(limitKey);
     } catch (e) {
-      if (n === seq.current) { setPlan(null); setPlanKey(key); setProblem(e instanceof PlanError ? e.message : String((e as Error).message ?? e)); }
+      if (n === seq.current) { setPlan(null); setPlanKey(key); setLimit(null); setProblem(String((e as Error).message ?? e)); }
     }
   }
   // Re-plan on input changes (debounced) and keep following the live book.
-  useEffect(() => { if (!active) return; const t = setTimeout(refresh, 120); return () => clearTimeout(t); }, [key, sizeError, markets, active]);
-  useEffect(() => { if (!active || stage) return; const t = setInterval(refresh, f.status === 'live' ? 2_500 : 10_000); return () => clearInterval(t); }, [key, f.status, stage, sizeError, markets, active]);
+  useEffect(() => { if (!active || stage) return; const t = setTimeout(refresh, 120); return () => { clearTimeout(t); ++seq.current; }; }, [key, sizeError, markets, active, limitKey, !!lotSize, !!ref, stage]);
+  useEffect(() => { if (!active || stage) return; const t = setInterval(refresh, f.status === 'live' ? 2_500 : 10_000); return () => clearInterval(t); }, [key, f.status, stage, sizeError, markets, active, limitKey]);
   useEffect(() => { onPlan(plan); }, [plan]);
 
-  const selected = plan?.market?.address ?? '';
+  const selected = hedgePct > 0 ? plan?.market?.address ?? chosen : '';
   const choices = useMemo(() => {
     if (!plan) return [];
     const ranked = eligible(markets, side, plan.perp.avgPrice, Date.now() / 1000, plan.perp.liquidation);
     return ranked.slice(0, MAX_SUGGESTIONS).concat(ranked.slice(MAX_SUGGESTIONS).filter((m) => m.address === selected));
   }, [markets, side, plan?.perp.avgPrice, plan?.perp.liquidation, selected]);
   const visibleChoices = showAll ? choices : choices.slice(0, 4).concat(choices.slice(4).filter((m) => m.address === selected));
+  const selectedMarket = markets.find(m => m.address === selected && m.terms) ?? null;
+  const marketCards = pickOpen && choices.length ? visibleChoices : selectedMarket ? [selectedMarket] : [];
   const needMargin = plan ? Math.max(0, plan.perp.margin + plan.perp.fee - margin) : 0;
   const needUsdc = plan?.hedge && usdc !== null ? Math.max(0, plan.hedge.premium - usdc) : 0;
   // A hedge creates YES/NO token accounts (~0.002 SOL rent each) and pays the fee: block below 0.006 SOL.
@@ -103,6 +122,13 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   const triggerError = plan && useTpSl ? checkTriggers(side, plan.perp.avgPrice, plan.perp.liquidation, tpNum, slNum) : null;
   const chance = plan?.market ? payChance(plan.market, side, plan.perp.avgPrice) : null;
   const lossAtStrike = plan?.hedge ? Math.abs(plan.perp.avgPrice - plan.hedge.strike) * plan.perp.size : 0;
+  const fillText = plan && planKey === key ? usd(plan.perp.notional) + ' estimated exposure' : 'Exposure after leverage, not your balance.';
+
+  function useMax() {
+    if (!currentLimit || !canUseMax) return;
+    if (currentLimit.market) setChosen(currentLimit.market.address);
+    setSizeUsd(String(currentLimit.usd));
+  }
 
   async function open() {
     if (!conn || !plan || planKey !== key || (hedgePct > 0 && !plan.hedge)) return;
@@ -110,6 +136,8 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
     try {
       const fresh = await makePlan(phx, pm, markets, inputs, plan.market?.address);
       if (hedged && !fresh.hedge) throw new Error((fresh.note ?? 'The hedge is no longer available.') + ' Nothing was executed.');
+      if (fresh.perp.margin + fresh.perp.fee > margin + 1e-9) throw new Error('The refreshed quote exceeds your available margin. Reduce the position size.');
+      if (fresh.hedge && usdc !== null && fresh.hedge.premium > usdc) throw new Error('The refreshed hedge premium exceeds your wallet USDC balance.');
       const err = useTpSl ? checkTriggers(side, fresh.perp.avgPrice, fresh.perp.liquidation, tpNum, slNum) : null;
       if (err) throw new Error(err + ' Nothing was executed.');
       const { sig, child } = await executeOpen(conn, fresh, (s, sig) => { setStage(s); if (sig) setPendingSig(sig); }, useTpSl ? { tp: tpNum, sl: slNum } : {}, asset);
@@ -141,23 +169,19 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
           <input id={id("size")} inputMode="decimal" autoComplete="off" value={sizeUsd} onChange={(e) => setSizeUsd(e.target.value.replace(/[^0-9.,]/g, ''))} aria-invalid={!!sizeError} aria-describedby={id("size-hint")} />
           <span className="money-unit">USD</span>
         </div>
-        {conn && buyingPower > 0 ? (
-          <div className="pct-row">
-            <input className="range" type="range" min={0} max={100} step={5} value={sizePct} aria-label="Size as a share of buying power"
-              onChange={(e) => setSizeUsd(String(Math.max(1, Math.floor((buyingPower * Number(e.target.value)) / 100))))} style={{ '--fill': sizePct + '%' } as any} />
-            <span className="pct-val">{sizePct}%</span>
-          </div>
-        ) : null}
         <div className="chips" role="group" aria-label="Quick sizes">
           {SIZES.map((s) => <button key={s} type="button" aria-pressed={usdNum === s} onClick={() => setSizeUsd(String(s))}>{usdCompact(s)}</button>)}
+          {conn && <button type="button" disabled={!canUseMax} onClick={useMax}
+            title={hedgePct > 0 && usdc === null ? 'Waiting for wallet USDC balance' : currentLimit ? 'Estimated position size limited by ' + LIMIT_LABEL[currentLimit.reason] : 'Calculating available position size'}>Max{canUseMax && currentLimit ? ' ' + usd(currentLimit.usd) : ''}</button>}
         </div>
-        <p id={id("size-hint")} className={'fld-hint' + (sizeError && sizeUsd ? ' is-bad' : '')}>{sizeError && sizeUsd ? sizeError : plan ? 'Margin ' + usd(plan.perp.margin) + ' at ' + leverage + 'x leverage' + (conn ? ' · buying power ' + usdCompact(buyingPower) : '') : ' '}</p>
+        <p id={id("size-hint")} className={'fld-hint' + (sizeError && sizeUsd ? ' is-bad' : '')}>{sizeError && sizeUsd ? sizeError : fillText}</p>
+        {!sizeError && currentLimit && size > currentLimit.size + 1e-12 && <p className="fld-hint is-bad" role="status">{currentLimit.usd ? 'Estimated max ' + usd(currentLimit.usd) + ' · limited by ' + LIMIT_LABEL[currentLimit.reason] : 'No size available at these settings · limited by ' + LIMIT_LABEL[currentLimit.reason]}.</p>}
       </div>
 
       <div className="fld">
         <div className="fld-head"><label htmlFor={id("lev")}>Leverage</label><span className="pill-val">{leverage}x</span></div>
-        <input id={id("lev")} className="range" type="range" min={1} max={10} step={1} value={leverage} onChange={(e) => setLeverage(Number(e.target.value))} style={{ '--fill': ((leverage - 1) / 9) * 100 + '%' } as any} />
-        <div className="ticks">{LEVERAGE.map((l) => <button key={l} type="button" aria-pressed={leverage === l} onClick={() => setLeverage(l)}>{l}x</button>)}</div>
+        <input id={id("lev")} className="range" type="range" min={1} max={maxLeverage} step={1} value={leverage} disabled={maxLeverage === 1} aria-valuetext={leverage + 'x'} onChange={(e) => setLeverage(Number(e.target.value))} style={{ '--fill': ((leverage - 1) / Math.max(1, maxLeverage - 1)) * 100 + '%' } as any} />
+        <div className="ticks lev-ticks" role="group" aria-label="Leverage presets">{Array.from({ length: maxLeverage }, (_, i) => <button key={i} type="button" style={{ left: (i / Math.max(1, maxLeverage - 1)) * 100 + '%' }} aria-pressed={leverage === i + 1} onClick={() => setLeverage(i + 1)}>{i + 1}x</button>)}</div>
       </div>
 
       <div className="fld">
@@ -169,11 +193,11 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
       {hedgePct > 0 && (
         <div className="fld">
           <div className="fld-head"><span className="fld-label" id={id("mkt-label")}>Hedge market</span></div>
-          {choices.length === 0 ? (
-            !plan && <p className="msg"><Icon name="info" size={14} /> Loading hedge markets…</p>
+          {marketCards.length === 0 && !choices.length ? (
+            !plan && !markets.length && <p className="msg"><Icon name="info" size={14} /> Loading hedge markets…</p>
           ) : (
             <div className="hm-list" role="radiogroup" aria-labelledby={id("mkt-label")}>
-              {(pickOpen ? visibleChoices : visibleChoices.filter((m) => m.address === selected)).map((m) => {
+              {marketCards.map((m) => {
                 const c = plan ? payChance(m, side, plan.perp.avgPrice) : null;
                 const on = m.address === selected;
                 return (
@@ -192,7 +216,7 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
         </div>
       )}
 
-      {chosen && !selected && <button className="hm-more" onClick={() => setChosen('')}>Use suggested market</button>}
+      {hedgePct > 0 && chosen && <button type="button" className="hm-more" onClick={() => setChosen('')}>Use suggested market</button>}
       </fieldset>
 
       <TradePreview plan={plan} stale={!!plan && planKey !== key} />

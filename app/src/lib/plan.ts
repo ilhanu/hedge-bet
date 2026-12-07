@@ -1,6 +1,6 @@
 // Turns user inputs + live venue state into a concrete plan. A hedge needs an open market with
 // clear terms that can actually quote the requested cover.
-import { coverageTarget, hedgeOutcome, liquidationEstimate, solveAmountIn, walkBook, type Plan, type Side } from './hedge.ts';
+import { coverageTarget, hedgeOutcome, liquidationEstimate, sizeFromUsd, solveAmountIn, walkBook, type Book, type Plan, type Side } from './hedge.ts';
 import type { PmAmm } from './pmamm.ts';
 import type { Phoenix } from './phoenix.ts';
 import type { Market } from './discover.ts';
@@ -8,6 +8,11 @@ import type { Market } from './discover.ts';
 export type { Market };
 export interface Inputs { side: Side; size: number; leverage: number; hedgePct: number; slippageBps: number }
 export interface Executable extends Plan { market: Market | null; amountIn: number; minOut: number; note: string | null }
+type MarketRules = Awaited<ReturnType<Phoenix['market']>>;
+type HedgeQuotes = Pick<PmAmm, 'quoteBuy' | 'minOut'>;
+type OrderBounds = { reference: number; ceilingUsd: number; margin: number | null; usdc: number | null };
+export type OrderLimitReason = 'ticket' | 'book' | 'margin' | 'market' | 'usdc';
+export type OrderLimit = { usd: number; size: number; reason: OrderLimitReason; market: Market | null };
 
 export const MIN_TIME_LEFT = 10 * 60;          // don't sell hedges that expire in under 10 minutes
 export const MIN_POOL_USD = 50;                // ignore near-empty pools
@@ -57,13 +62,20 @@ export function eligible(markets: Market[], side: Side, entry: number, now = Dat
       || Math.abs(anchor - a.terms!.strike) - Math.abs(anchor - b.terms!.strike));
 }
 
+const marginFor = (notional: number, leverage: number) => Math.ceil((notional / leverage) * 100) / 100;
+const quoteBudget = (m: Market) => Math.min(MAX_PREMIUM, Math.floor(m.poolUsd * 1e6));
+
 export async function makePlan(phx: Phoenix, pm: PmAmm, markets: Market[], input: Inputs, chosen?: string): Promise<Executable> {
-  const mk = await phx.market();
+  const [mk, book] = await Promise.all([phx.market(), phx.book()]);
+  return planFromBook(mk, book, pm, markets, input, chosen);
+}
+
+export function planFromBook(mk: MarketRules, book: Book, pm: HedgeQuotes, markets: Market[], input: Inputs, chosen?: string): Executable {
   if (!mk.active) throw new PlanError('perp-paused', 'This Phoenix market is not active right now.');
   if (input.leverage < 1 || input.leverage > mk.maxLeverage) throw new PlanError('leverage', 'Leverage must be 1 to ' + mk.maxLeverage + 'x.');
-  const fill = walkBook(await phx.book(), input.side, input.size, mk.takerFee, input.slippageBps);
+  const fill = walkBook(book, input.side, input.size, mk.takerFee, input.slippageBps);
   if (!fill) throw new PlanError('thin-book', 'Not enough Phoenix liquidity for that size.');
-  const margin = Math.ceil((fill.notional / input.leverage) * 100) / 100;
+  const margin = marginFor(fill.notional, input.leverage);
   const perp = { ...fill, leverage: input.leverage, margin, liquidation: liquidationEstimate(input.side, fill.avgPrice, input.leverage, mk.maintenanceShare) };
   const none = (note: string | null): Executable => ({ perp, hedge: null, market: null, amountIn: 0, minOut: 0, note });
 
@@ -79,7 +91,7 @@ export async function makePlan(phx: Phoenix, pm: PmAmm, markets: Market[], input
     const target = coverageTarget(input.size, fill.avgPrice, strike, input.hedgePct);
     const targetOut = Math.ceil(target * 1e6);
     try {
-      const amountIn = solveAmountIn((x) => pm.quoteBuy(market, outcome, x), targetOut, Math.min(MAX_PREMIUM, Math.floor(market.poolUsd * 1e6)));
+      const amountIn = solveAmountIn((x) => pm.quoteBuy(market, outcome, x), targetOut, quoteBudget(market));
       if (!amountIn) continue;
       const out = pm.quoteBuy(market, outcome, amountIn);
       if (!Number.isSafeInteger(out) || out < targetOut) continue;
@@ -96,6 +108,58 @@ export async function makePlan(phx: Phoenix, pm: PmAmm, markets: Market[], input
   return none(chosen
     ? 'This market cannot quote that much cover. Try a different market or lower the cover or size.'
     : 'No suggested market can quote that much cover. Lower the cover or size.');
+}
+
+/** Estimated max using the same book, lot size, margin and AMM quote as the ticket.
+ * The wallet USDC estimate caps only the hedge premium, never the perp notional.
+ */
+export function orderLimit(mk: MarketRules, book: Book, pm: HedgeQuotes, markets: Market[], input: Inputs, bounds: OrderBounds, preferred?: string): OrderLimit {
+  const { reference, ceilingUsd, margin, usdc } = bounds;
+  const zero = (reason: OrderLimitReason, market: Market | null = null): OrderLimit => ({ size: 0, usd: 0, reason, market });
+  if (!mk.active || input.leverage < 1 || input.leverage > mk.maxLeverage) return zero('ticket');
+  const capLots = Math.round(sizeFromUsd(ceilingUsd, reference, mk.lotSize) / mk.lotSize);
+  const first = walkBook(book, input.side, mk.lotSize, mk.takerFee, input.slippageBps);
+  if (!first || !capLots) return zero(first ? 'ticket' : 'book');
+  const hedged = input.hedgePct > 0;
+  const ranked = hedged ? eligible(markets, input.side, first.avgPrice, Date.now() / 1000, liquidationEstimate(input.side, first.avgPrice, input.leverage, mk.maintenanceShare)) : [];
+  const candidates = hedged ? (preferred ? ranked.filter(m => m.address === preferred) : ranked.slice(0, MAX_SUGGESTIONS)) : [null];
+  let best: OrderLimit | null = null;
+  for (const market of candidates) {
+    let tokens = Infinity, restricted: OrderLimitReason = 'market';
+    const outcome = market?.terms ? hedgeOutcome(input.side, first.avgPrice, market.terms.strike, market.terms.kind) : null;
+    if (market) {
+      if (!outcome) continue;
+      const poolBudget = quoteBudget(market);
+      const walletBudget = usdc === null ? poolBudget : Math.max(0, Math.floor(usdc * 1e6 + 1e-6));
+      const budget = Math.min(poolBudget, walletBudget);
+      restricted = walletBudget < poolBudget ? 'usdc' : 'market';
+      try { tokens = budget > 0 ? pm.quoteBuy(market, outcome, budget) : 0; } catch { tokens = 0; }
+      if (!Number.isSafeInteger(tokens) || !(pm.minOut(tokens, input.slippageBps) > 0)) {
+        best ??= zero(restricted, market);
+        continue;
+      }
+    }
+    const size = (n: number) => Number((n * mk.lotSize).toPrecision(15));
+    const blockedBy = (n: number): OrderLimitReason | null => {
+      if (n > capLots) return 'ticket';
+      const fill = walkBook(book, input.side, size(n), mk.takerFee, input.slippageBps);
+      if (!fill) return 'book';
+      if (margin !== null && marginFor(fill.notional, input.leverage) + fill.fee > margin + 1e-9) return 'margin';
+      if (market?.terms && Math.ceil(coverageTarget(fill.size, fill.avgPrice, market.terms.strike, input.hedgePct) * 1e6) > tokens) return restricted;
+      return null;
+    };
+    // On either side, sweeping more book increases both notional and the loss at an adverse strike.
+    let lo = 0, hi = capLots + 1;
+    while (lo + 1 < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (blockedBy(mid)) hi = mid;
+      else lo = mid;
+    }
+    const usd = Math.min(ceilingUsd, Math.ceil(size(lo) * reference * 100 - 1e-7) / 100);
+    if (lo) return { usd, size: size(lo), reason: blockedBy(hi) ?? 'ticket', market };
+    best ??= zero(blockedBy(hi) ?? 'ticket', market);
+  }
+  return best ?? zero('market');
 }
 
 /** Mainnet: instructions for the atomic open, perp leg first, optional hedge leg second. */

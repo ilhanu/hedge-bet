@@ -19,6 +19,9 @@ changes the Phoenix book, candles, lot size, and funding, and selects only pm-AM
 The two paper accounts have independent margin, positions, TP/SL, and history; the connected devnet
 wallet and test-USDC balance are shared. Mainnet order entry remains SOL-only.
 Open positions show signed **Perp P&L** separately from the available hedge token balances.
+**Position size** is USD exposure, not margin; the ticket shows estimated filled exposure after
+lot rounding. **Max** estimates the size supported by available margin and order-book depth, plus
+the selected hedge's quoted capacity and wallet USDC when cover is on.
 
 ## Architecture
 

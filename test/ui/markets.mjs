@@ -58,6 +58,13 @@ try {
     assert.equal(await page.evaluate(owner => localStorage.getItem('hb.paper.BTC.' + owner), owner), null);
     await page.evaluate(() => sessionStorage.removeItem('unexpected-signature'));
     console.log('BTC hedge passed devnet simulation; wallet declined and no position was written.');
+    const max = ticket.getByRole('button', { name: /^Max \$/ });
+    const initialMarket = await hedge.first().locator('.hm-main b, .hm-meta').allTextContents();
+    await max.click({ timeout: 20_000 });
+    assert.ok(Number(await size.inputValue()) > 0, 'Max fills in estimated dollar exposure');
+    await ticket.getByRole('button', { name: 'Use suggested market' }).waitFor();
+    assert.deepEqual(await hedge.first().locator('.hm-main b, .hm-meta').allTextContents(), initialMarket, 'Max pins the reviewed hedge');
+    await size.fill('100');
   }
   // TP/SL fields use the BTC entry price and retain independent settings.
   await ticket.getByRole('checkbox', { name: 'Take profit / Stop loss' }).check();
