@@ -26,7 +26,8 @@ export function PaperOpen({ conn, account, markets, balances, mark, fundingPerHo
     try {
       let sig: string | null = null;
       const m = p.hedge && markets.find((x) => x.address === p.hedge!.market);
-      const held = m ? balances[m.address]?.[p.hedge!.outcome] ?? 0 : 0;
+      // Read the hedge balance fresh for this one market: the shared balance map may be stale or unavailable.
+      const held = m ? ((await pm.balances(owner, [m]).catch(() => balances))[m.address]?.[p.hedge!.outcome] ?? 0) : 0;
       if (m && held > 0 && !m.resolved && m.endTs - now > 60) {
         const out = pm.quoteSell(m, p.hedge!.outcome, held);
         sig = await sendIxs(conn, await pm.buildSwap(owner, m, p.hedge!.outcome === 'yes' ? 'yesToUsdc' : 'noToUsdc', held, pm.minOut(out, SLIPPAGE_BPS)), SWAP_CU);
@@ -83,7 +84,7 @@ export function PaperHistory({ account }: { account: PaperAccount }) {
           <span data-label="Market"><span className={'side-tag is-' + p.side}>{p.side === 'long' ? 'Long' : 'Short'}</span> SOL-PERP</span>
           <span data-label="Size">{usd(p.size * p.entry)}</span>
           <span data-label="Entry → Exit">{price(p.entry)} → {price(p.exit ?? 0)}</span>
-          <span data-label="Result" className={p.liquidated ? 'is-down' : (p.pnl ?? 0) >= 0 ? 'is-up' : 'is-down'}>{p.liquidated ? 'Liquidated' : signedUsd(p.pnl ?? 0)}</span>
+          <span data-label="Result" className={p.liquidated ? 'is-down' : (p.pnl ?? 0) >= 0 ? 'is-up' : 'is-down'}>{p.liquidated ? 'Liquidated' : signedUsd(p.pnl ?? 0)}<small>{p.exitReason === 'tp' ? 'take profit' : p.exitReason === 'sl' ? 'stop loss' : p.liquidated ? 'margin lost' : 'closed'}{p.funding ? ' · funding ' + signedUsd(-p.funding) : ''}</small></span>
           <span data-label="Closed" className="hb-caption">{dateTime((p.closedAt ?? 0) / 1000)}</span>
         </div>
       ))}
@@ -93,4 +94,26 @@ export function PaperHistory({ account }: { account: PaperAccount }) {
 
 export function Empty({ title, body }: { title: string; body?: string }) {
   return <div className="empty"><strong>{title}</strong>{body && <span>{body}</span>}</div>;
+}
+
+export function FundingHistory({ account }: { account: PaperAccount }) {
+  const rows = account.positions.flatMap((p) => (p.fundingEvents ?? []).map((e) => ({ ...e, side: p.side, id: p.id, notional: p.size * e.mark })))
+    .sort((a, b) => b.t - a.t).slice(0, 50);
+  if (!rows.length) return <Empty title="No funding payments yet" body="Funding settles every hour at the live Phoenix mainnet rate on open positions: longs pay shorts when the rate is positive." />;
+  const total = rows.reduce((s, r) => s + r.amount, 0);
+  return (
+    <div className="ptable is-hist" role="table" aria-label="Funding payments">
+      <div className="prow phead" role="row"><span>Market</span><span>Position</span><span>Rate (1h)</span><span>Payment</span><span>Time</span></div>
+      {rows.map((r) => (
+        <div className="prow" role="row" key={r.id + r.t}>
+          <span data-label="Market"><span className={'side-tag is-' + r.side}>{r.side === 'long' ? 'Long' : 'Short'}</span> SOL-PERP</span>
+          <span data-label="Position">{usd(r.notional)}</span>
+          <span data-label="Rate (1h)">{pct(r.rate, 4)}</span>
+          <span data-label="Payment" className={r.amount <= 0 ? 'is-up' : 'is-down'}>{signedUsd(-r.amount, 3)}</span>
+          <span data-label="Time" className="hb-caption">{dateTime(r.t / 1000)}</span>
+        </div>
+      ))}
+      <p className="fine" style={{ padding: '10px 4px 0' }}>Net funding over these payments: {signedUsd(-total, 3)}</p>
+    </div>
+  );
 }

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { TIMEFRAMES, type Candle, type Timeframe } from './lib/feed.ts';
 import { pct, price } from './format';
 
-export interface Overlays { entry?: number; liquidation?: number; strike?: number; paysBelow?: boolean }
+export interface Overlays { entry?: number; liquidation?: number; strike?: number; paysBelow?: boolean; strikeNote?: string }
 
 const PAD = { l: 8, r: 70, t: 14, b: 26 };
 const SLOT = 9; // px per candle
@@ -72,7 +72,7 @@ export function PriceChart({ candles, timeframe, onTimeframe, last, overlays, lo
   const lastUp = vis.length ? vis[vis.length - 1].c >= vis[vis.length - 1].o : true;
 
   const pins = { top: 0, bottom: 0 }; // stack labels of off-scale overlays
-  const line = (v: number | undefined, cls: string, label: string) => {
+  const line = (v: number | undefined, cls: string, label: string, note?: string) => {
     if (!geo || !v) return null;
     const inside = v >= geo.lo && v <= geo.hi;
     const y = inside ? geo.sy(v) : v > geo.hi ? PAD.t + 10 + 16 * pins.top++ : PAD.t + plotH - 10 - 16 * pins.bottom++;
@@ -81,7 +81,7 @@ export function PriceChart({ candles, timeframe, onTimeframe, last, overlays, lo
       <g className={'pc-ov ' + cls}>
         {inside && <line x1={PAD.l} x2={PAD.l + plotW} y1={y} y2={y} />}
         <g transform={'translate(' + (PAD.l + plotW - 6) + ',' + y + ')'}>
-          <text textAnchor="end" dy={inside ? -5 : 4}>{(inside ? '' : v > geo.hi ? '↑ ' : '↓ ') + label + ' ' + price(v) + (inside ? '' : ' (' + pct(away, 1) + ')')}</text>
+          <text textAnchor="end" dy={inside ? -5 : 4}>{(inside ? '' : v > geo.hi ? '↑ ' : '↓ ') + label + ' ' + price(v) + (inside ? '' : ' (' + pct(away, 1) + ')') + (note ? ' · ' + note : '')}</text>
         </g>
       </g>
     );
@@ -133,7 +133,7 @@ export function PriceChart({ candles, timeframe, onTimeframe, last, overlays, lo
                 </g>
               );
             })}
-            {line(overlays.strike, 'is-strike', 'Hedge strike')}
+            {line(overlays.strike, 'is-strike', 'Hedge strike', overlays.strikeNote)}
             {line(overlays.liquidation, 'is-liq', 'Liquidation')}
             {line(overlays.entry, 'is-entry', 'Entry')}
             {last > 0 && last >= geo.lo && last <= geo.hi && (

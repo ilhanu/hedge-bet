@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyAccount, openPaper, closePaper, liquidate, open, settleFunding, effectiveLiquidation, equityPnl, HOUR_MS, START_BALANCE } from '../app/src/lib/paper.ts';
+import { emptyAccount, openPaper, closePaper, liquidate, open, settleFunding, effectiveLiquidation, equityPnl, HOUR_MS, START_BALANCE, runTriggers, checkTriggers, catchUp, triggered } from '../app/src/lib/paper.ts';
 import { eligible } from '../app/src/lib/plan.ts';
 
 const book = { bids: [{ price: 99, size: 10 }], asks: [{ price: 101, size: 10 }] };
@@ -63,4 +63,35 @@ test('eligible: prefers a meaningful strike between entry and liquidation, close
   assert.deepEqual(eligible(ms, 'long', 100, now, 80).map((m) => m.address), ['liqish', 'mid', 'past', 'near']);
   const ss = [mk('s1', 'above', 100.5, 7200), mk('s2', 'above', 110, 7200), mk('s3', 'above', 118, 7200)];
   assert.deepEqual(eligible(ss, 'short', 100, now, 120).map((m) => m.address), ['s3', 's2', 's1']);
+});
+
+test('paper: TP/SL validation and triggers close at the book', () => {
+  assert.equal(checkTriggers('long', 100, 90, 110, 95), null);
+  assert.match(checkTriggers('long', 100, 90, 99, undefined), /above/);
+  assert.match(checkTriggers('long', 100, 90, undefined, 89), /liquidation/);
+  assert.match(checkTriggers('short', 100, 110, 101, undefined), /below/);
+  let a = openPaper(emptyAccount(), { ...pos, tp: 105, sl: 95 }, 1);
+  assert.equal(triggered(a.positions[0], 100), null);
+  assert.equal(triggered(a.positions[0], 106), 'tp');
+  assert.equal(triggered(a.positions[0], 94), 'sl');
+  const r = runTriggers(a, 94, book, 0, 5);
+  assert.deepEqual(r.hits.map((h) => h.reason), ['sl']);
+  assert.equal(r.account.positions[0].exitReason, 'sl');
+  assert.equal(open(r.account).length, 0);
+});
+
+test('paper: catch-up replays candles missed while the app was closed', () => {
+  const a = openPaper(emptyAccount(), { ...pos, tp: 120 }, 1_000_000); // long 1 @101, liq 91
+  const c = (t, l, h) => ({ t, l, h, c: (l + h) / 2 });
+  // dipped to 90 (below liquidation 91) while away, then recovered
+  const r = catchUp(a, [c(900_000, 80, 85), c(1_200_000, 100, 102), c(1_260_000, 90, 99), c(1_320_000, 98, 103)], 1_100_000, 0);
+  assert.equal(r.events[0].reason, 'liquidation');
+  assert.equal(r.account.positions[0].liquidated, true);
+  assert.equal(r.account.positions[0].closedAt, 1_260_000);
+  // take profit hit
+  const r2 = catchUp(a, [c(1_200_000, 100, 121)], 1_100_000, 0);
+  assert.equal(r2.events[0].reason, 'tp');
+  assert.ok(Math.abs(r2.account.balance - (a.balance + 20 + 19)) < 1e-9);
+  // nothing happened
+  assert.equal(catchUp(a, [c(1_200_000, 99, 103)], 1_100_000, 0).account, a);
 });

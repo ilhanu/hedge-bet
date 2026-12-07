@@ -7,13 +7,16 @@ import { Footer } from './Footer';
 import { WalletModal } from './WalletModal';
 import { PriceChart } from './PriceChart';
 import { PayoffChart } from './PayoffChart';
-import { PaperHistory, PaperOpen } from './PaperPositions';
+import { FundingHistory, PaperHistory, PaperOpen } from './PaperPositions';
+import { OrderBook } from './OrderBook';
 import { Holdings, PhoenixOpen, holdingsOf, saveLink, loadLinks } from './Positions';
 import { Icon, Spinner, Toaster, toast } from './ui';
 import { useFeed, useFeedLifecycle, useMarketStats } from './market';
 import type { Executable, Market } from './lib/plan.ts';
 import type { TraderInfo } from './lib/phoenix.ts';
-import { equityPnl, liquidate, open as openPositions, settleFunding, type PaperAccount } from './lib/paper.ts';
+import { catchUp, equityPnl, liquidate, open as openPositions, runTriggers, settleFunding, type PaperAccount } from './lib/paper.ts';
+import { fetchCandles, TF_MS, type Timeframe } from './lib/feed.ts';
+import { payChance } from './Trade';
 import { activatePhoenix, getTestFunds, feed, loadMarkets, loadPaper, phx, pm, rpc, savePaper, sendIxs, solBalance, usdcBalance } from './chain';
 import { autoConnect, connect, disconnect, isRejection, lastWalletName, onAccountChange, walletError, watchWallets, type Connected } from './wallet';
 import { EXPLORER, PAPER_PERPS, SOL_FAUCET_URL } from './config';
@@ -37,8 +40,10 @@ export function App() {
   const [balances, setBalances] = useState<Balances>({});
   const [rpcOk, setRpcOk] = useState<boolean | null>(null);
   const [plan, setPlan] = useState<Executable | null>(null);
-  const [chartTab, setChartTab] = useState<'price' | 'payoff'>('price');
-  const [posTab, setPosTab] = useState<'open' | 'history' | 'tokens'>('open');
+  const [chartTab, setChartTab] = useState<'price' | 'payoff' | 'book'>('price');
+  const [posTab, setPosTab] = useState<'open' | 'history' | 'funding' | 'tokens'>('open');
+  const [takerFee, setTakerFee] = useState<number | null>(null);
+  const [feedDown, setFeedDown] = useState(false);
   const [faucetBusy, setFaucetBusy] = useState(false);
   const [notice, setNotice] = useState(() => localStorage.getItem('hb.notice') !== 'off');
   const [amount, setAmount] = useState('50');
@@ -92,15 +97,49 @@ export function App() {
     if (s !== a) { savePaper(owner, s); setPaper(s); }
   }, [stats?.at, owner]);
 
-  // Paper liquidations follow the live mark.
+  useEffect(() => { phx.market().then((m) => setTakerFee(m.takerFee)).catch(() => {}); }, []);
+
+  // Paper liquidations and TP/SL follow the live mark, like Phoenix's keepers would.
   useEffect(() => {
     if (!owner || !PAPER_PERPS || !mark) return;
-    const a = loadPaper(owner), l = liquidate(a, mark);
-    if (l !== a) {
-      savePaper(owner, l); setPaper(l);
-      toast({ tone: 'error', title: 'Paper position liquidated', body: 'SOL crossed your liquidation price at ' + usd(mark) + '.' });
+    let a = loadPaper(owner);
+    const l = liquidate(a, mark);
+    if (l !== a) { a = l; toast({ tone: 'error', title: 'Paper position liquidated', body: 'SOL crossed your liquidation price at ' + usd(mark) + '.' }); }
+    const book = feed.freshBook();
+    if (book && takerFee !== null) {
+      const r = runTriggers(a, mark, book, takerFee);
+      for (const h of r.hits) {
+        const p = r.account.positions.find((x) => x.id === h.id)!;
+        toast({ tone: 'success', title: (h.reason === 'tp' ? 'Take profit' : 'Stop loss') + ' hit', body: 'Closed ' + p.side + ' at ' + usd(p.exit!) + ' · ' + (p.pnl! >= 0 ? '+' : '−') + usd(Math.abs(p.pnl!)) + (p.hedge ? '. Your hedge is still in the Hedge tokens tab.' : '.') });
+      }
+      a = r.account;
     }
-  }, [mark, owner]);
+    if (a !== loadPaper(owner)) { savePaper(owner, a); setPaper(a); }
+    localStorage.setItem('hb.seen.' + owner, String(Date.now()));
+  }, [mark, owner, takerFee]);
+
+  // Catch up on what happened while the app was closed: replay candles since we last watched.
+  useEffect(() => {
+    if (!owner || !PAPER_PERPS || takerFee === null) return;
+    const a = loadPaper(owner);
+    if (!openPositions(a).length) return;
+    const since = Number(localStorage.getItem('hb.seen.' + owner) || 0) || Math.min(...openPositions(a).map((p) => p.openedAt));
+    const gap = Date.now() - since;
+    if (gap < 90_000) return;
+    const tf: Timeframe = gap <= 4.5 * 3600e3 ? '1m' : gap <= 24 * 3600e3 ? '5m' : gap <= 12 * 86400e3 ? '1h' : '1d';
+    fetchCandles('SOL', tf, 300).then((cs) => {
+      const r = catchUp(loadPaper(owner), cs, since, takerFee, TF_MS[tf]);
+      if (!r.events.length) return;
+      savePaper(owner, r.account); setPaper(r.account);
+      for (const e of r.events) toast({ tone: e.reason === 'tp' ? 'success' : 'error', title: (e.reason === 'liquidation' ? 'Liquidated' : e.reason === 'tp' ? 'Take profit hit' : 'Stop loss hit') + ' while you were away', body: 'SOL reached ' + usd(e.price) + ' at ' + new Date(e.at).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }) + '.' }, 15_000);
+    }).catch(() => {});
+  }, [owner, takerFee]);
+
+  // Banner when live prices drop for more than a few seconds.
+  useEffect(() => {
+    if (f.status === 'live' || f.status === 'connecting') { setFeedDown(false); return; }
+    const t = setTimeout(() => setFeedDown(true), 5000); return () => clearTimeout(t);
+  }, [f.status]);
 
   async function pick(w: Wallet): Promise<string | null> {
     try {
@@ -155,7 +194,8 @@ export function App() {
   const margin = PAPER_PERPS ? paper?.balance ?? 0 : trader?.collateral ?? 0;
   const openCount = PAPER_PERPS ? (paper ? openPositions(paper).length : 0) : trader?.children.filter((c) => c.size !== 0).length ?? 0;
   const tokenCount = holdingsOf(markets, balances).length;
-  const overlays = plan ? { entry: plan.perp.avgPrice, liquidation: plan.perp.liquidation, strike: plan.hedge?.strike, paysBelow: plan.perp.side === 'long' } : {};
+  const chance = plan?.market ? payChance(plan.market, plan.perp.side, plan.perp.avgPrice) : null;
+  const overlays = plan ? { entry: plan.perp.avgPrice, liquidation: plan.perp.liquidation, strike: plan.hedge?.strike, paysBelow: plan.perp.side === 'long', strikeNote: chance !== null ? Math.round(chance * 100) + '% chance' : undefined } : {};
   const equity = paper && mark ? paper.balance + openPositions(paper).reduce((a, p) => a + p.margin + equityPnl(p, mark), 0) : null;
 
   return (
@@ -169,6 +209,12 @@ export function App() {
           <button className="ui-iconbtn" aria-label="Dismiss" onClick={() => { setNotice(false); localStorage.setItem('hb.notice', 'off'); }}><Icon name="x" size={14} /></button>
         </div>
       )}
+      {feedDown && (
+        <div className="banner is-warn" role="alert">
+          <Icon name="alert" size={16} />
+          <span><strong>Live Phoenix prices interrupted.</strong> Reconnecting… Quotes fall back to the last REST snapshot; liquidations and TP/SL catch up once prices return.</span>
+        </div>
+      )}
       <main className="main">
         <div className="col-main">
           <section className="card chart-card" aria-label="Chart">
@@ -176,11 +222,18 @@ export function App() {
               <div className="tabs" role="tablist">
                 <button role="tab" aria-selected={chartTab === 'price'} onClick={() => setChartTab('price')}>Price</button>
                 <button role="tab" aria-selected={chartTab === 'payoff'} onClick={() => setChartTab('payoff')}>Payoff at expiry</button>
+                <button role="tab" className="tab-only-narrow" aria-selected={chartTab === 'book'} onClick={() => setChartTab('book')}>Order book</button>
               </div>
             </div>
-            {chartTab === 'price'
-              ? <PriceChart candles={f.candles} timeframe={f.timeframe} onTimeframe={(tf) => feed.setTimeframe(tf)} last={mark} overlays={overlays} />
-              : plan?.hedge ? <PayoffChart plan={plan} /> : <div className="chart-empty">{plan ? 'Turn the hedge on and pick a market to compare outcomes with and without it.' : 'Set up a trade in the ticket to see its payoff.'}</div>}
+            <div className="chart-split">
+              <div>
+                {chartTab === 'price'
+                  ? <PriceChart candles={f.candles} timeframe={f.timeframe} onTimeframe={(tf) => feed.setTimeframe(tf)} last={mark} overlays={overlays} />
+                  : chartTab === 'book' ? <OrderBook />
+                  : plan?.hedge ? <PayoffChart plan={plan} /> : <div className="chart-empty">{plan ? 'Turn protection on and pick a market to compare outcomes with and without it.' : 'Set up a trade in the ticket to see its payoff.'}</div>}
+              </div>
+              <div className="ob-side"><OrderBook /></div>
+            </div>
           </section>
 
           <section className="card pos-card" aria-label="Your positions">
@@ -188,6 +241,7 @@ export function App() {
               <div className="tabs" role="tablist">
                 <button role="tab" aria-selected={posTab === 'open'} onClick={() => setPosTab('open')}>Positions{openCount ? <span className="count">{openCount}</span> : null}</button>
                 {PAPER_PERPS && <button role="tab" aria-selected={posTab === 'history'} onClick={() => setPosTab('history')}>History</button>}
+                {PAPER_PERPS && <button role="tab" aria-selected={posTab === 'funding'} onClick={() => setPosTab('funding')}>Funding</button>}
                 <button role="tab" aria-selected={posTab === 'tokens'} onClick={() => setPosTab('tokens')}>Hedge tokens{tokenCount ? <span className="count">{tokenCount}</span> : null}</button>
               </div>
               {conn && PAPER_PERPS && equity !== null && <span className="hb-caption">Paper equity <b className="num">{usd(equity)}</b></span>}
@@ -201,6 +255,7 @@ export function App() {
               PAPER_PERPS ? (paper && <PaperOpen conn={conn} account={paper} markets={markets} balances={balances} mark={mark} fundingPerHour={stats?.fundingPerHour ?? null} onDone={done} onError={fail} />)
                 : <PhoenixOpen conn={conn} children={trader?.children ?? []} markets={markets} balances={balances} mark={mark} onDone={done} onError={fail} />
             ) : posTab === 'history' && paper ? <PaperHistory account={paper} />
+              : posTab === 'funding' && paper ? <FundingHistory account={paper} />
               : <Holdings conn={conn} markets={markets} balances={balances} onDone={done} onError={fail} />}
           </section>
         </div>

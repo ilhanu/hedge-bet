@@ -13,7 +13,12 @@ export interface PaperPosition {
   closedAt?: number; exit?: number; pnl?: number; liquidated?: boolean;
   funding?: number;    // USD paid so far (negative = received)
   fundingAt?: number;  // ms, last settled funding hour
+  fundingEvents?: FundingEvent[];
+  tp?: number;         // take-profit trigger (mark price)
+  sl?: number;         // stop-loss trigger (mark price)
+  exitReason?: 'manual' | 'tp' | 'sl' | 'liquidation';
 }
+export interface FundingEvent { t: number; amount: number; rate: number; mark: number } // amount > 0: you paid
 export interface PaperAccount { balance: number; positions: PaperPosition[] }
 
 export const emptyAccount = (): PaperAccount => ({ balance: START_BALANCE, positions: [] });
@@ -52,7 +57,8 @@ export function settleFunding(a: PaperAccount, ratePerHour: number, mark: number
     if (hours <= 0) return p;
     changed = true;
     const pay = hours * sign(p) * p.size * mark * ratePerHour;
-    return { ...p, funding: (p.funding ?? 0) + pay, fundingAt: hourNow * HOUR_MS };
+    const ev: FundingEvent = { t: hourNow * HOUR_MS, amount: pay, rate: ratePerHour, mark };
+    return { ...p, funding: (p.funding ?? 0) + pay, fundingAt: hourNow * HOUR_MS, fundingEvents: [...(p.fundingEvents ?? []), ev].slice(-200) };
   });
   return changed ? { ...a, positions } : a;
 }
@@ -68,14 +74,79 @@ export function openPaper(a: PaperAccount, p: Omit<PaperPosition, 'id' | 'opened
 }
 
 /** Close at a full taker fill against the current book. Returns null if the book is too thin. */
-export function closePaper(a: PaperAccount, id: string, book: Book, takerFee: number, now = Date.now()): PaperAccount | null {
+export function closePaper(a: PaperAccount, id: string, book: Book, takerFee: number, now = Date.now(), reason: 'manual' | 'tp' | 'sl' = 'manual'): PaperAccount | null {
   const p = a.positions.find((x) => x.id === id && x.closedAt === undefined);
   if (!p) return a;
   const fill = walkBook(book, p.side === 'long' ? 'short' : 'long', p.size, takerFee, 0);
   if (!fill) return null;
   const pnl = equityPnl(p, fill.avgPrice) - fill.fee;
   const credit = Math.max(0, p.margin + pnl);
-  return { balance: a.balance + credit, positions: a.positions.map((x) => (x === p ? { ...x, closedAt: now, exit: fill.avgPrice, pnl: credit - p.margin - p.fee } : x)) };
+  return { balance: a.balance + credit, positions: a.positions.map((x) => (x === p ? { ...x, closedAt: now, exit: fill.avgPrice, pnl: credit - p.margin - p.fee, exitReason: reason } : x)) };
+}
+
+/** Which TP/SL a mark price triggers (stop-loss wins if both, conservatively). */
+export function triggered(p: PaperPosition, mark: number): 'tp' | 'sl' | null {
+  const up = p.side === 'long';
+  if (p.sl !== undefined && (up ? mark <= p.sl : mark >= p.sl)) return 'sl';
+  if (p.tp !== undefined && (up ? mark >= p.tp : mark <= p.tp)) return 'tp';
+  return null;
+}
+
+/** Validate TP/SL against the entry: TP must be in profit, SL in loss and before liquidation. */
+export function checkTriggers(side: Side, entry: number, liquidation: number, tp?: number, sl?: number): string | null {
+  const up = side === 'long';
+  if (tp !== undefined && (!(tp > 0) || (up ? tp <= entry : tp >= entry))) return 'Take profit must be ' + (up ? 'above' : 'below') + ' the entry price.';
+  if (sl !== undefined && (!(sl > 0) || (up ? sl >= entry : sl <= entry))) return 'Stop loss must be ' + (up ? 'below' : 'above') + ' the entry price.';
+  if (sl !== undefined && (up ? sl <= liquidation : sl >= liquidation)) return 'Stop loss is past the liquidation price; it would never trigger.';
+  return null;
+}
+
+/** Close every position whose TP/SL the mark has crossed, at a full taker fill. */
+export function runTriggers(a: PaperAccount, mark: number, book: Book, takerFee: number, now = Date.now()): { account: PaperAccount; hits: { id: string; reason: 'tp' | 'sl' }[] } {
+  let acc = a; const hits: { id: string; reason: 'tp' | 'sl' }[] = [];
+  for (const p of open(a)) {
+    const r = triggered(p, mark);
+    if (!r) continue;
+    const next = closePaper(acc, p.id, book, takerFee, now, r);
+    if (next) { acc = next; hits.push({ id: p.id, reason: r }); }
+  }
+  return { account: acc, hits };
+}
+
+export interface CandleLike { t: number; h: number; l: number; c: number }
+
+/**
+ * Replay price candles for the time the app was closed, so a position that hit its liquidation price or
+ * a TP/SL while nobody was watching is closed as it would have been on Phoenix. Within one candle,
+ * liquidation and stop-loss are assumed to happen before take-profit (conservative).
+ */
+export function catchUp(a: PaperAccount, candles: CandleLike[], since: number, takerFee: number, candleMs = 60_000): { account: PaperAccount; events: { id: string; reason: 'liquidation' | 'tp' | 'sl'; at: number; price: number }[] } {
+  const events: { id: string; reason: 'liquidation' | 'tp' | 'sl'; at: number; price: number }[] = [];
+  let changed = false;
+  let balance = a.balance;
+  const positions = a.positions.map((p) => {
+    if (p.closedAt !== undefined) return p;
+    const up = p.side === 'long';
+    const liq = effectiveLiquidation(p);
+    for (const c of candles) {
+      if (c.t + candleMs <= Math.max(since, p.openedAt)) continue; // candle ended before we stopped watching
+      const worst = up ? c.l : c.h, best = up ? c.h : c.l;
+      if (up ? worst <= liq : worst >= liq) {
+        changed = true; events.push({ id: p.id, reason: 'liquidation', at: c.t, price: liq });
+        return { ...p, closedAt: c.t, exit: liq, pnl: -p.margin - p.fee, liquidated: true, exitReason: 'liquidation' as const };
+      }
+      const hit = p.sl !== undefined && (up ? worst <= p.sl : worst >= p.sl) ? 'sl' : p.tp !== undefined && (up ? best >= p.tp : best <= p.tp) ? 'tp' : null;
+      if (hit) {
+        const px = hit === 'sl' ? p.sl! : p.tp!;
+        const pnl = (px - p.entry) * p.size * sign(p) - (p.funding ?? 0) - px * p.size * takerFee;
+        const credit = Math.max(0, p.margin + pnl);
+        balance += credit; changed = true; events.push({ id: p.id, reason: hit, at: c.t, price: px });
+        return { ...p, closedAt: c.t, exit: px, pnl: credit - p.margin - p.fee, exitReason: hit as 'tp' | 'sl' };
+      }
+    }
+    return p;
+  });
+  return { account: changed ? { balance, positions } : a, events };
 }
 
 /** Liquidate positions whose mark crossed the liquidation price: the margin is lost. */
@@ -87,7 +158,7 @@ export function liquidate(a: PaperAccount, mark: number, now = Date.now()): Pape
     const hit = p.side === 'long' ? mark <= liq : mark >= liq;
     if (!hit) return p;
     changed = true;
-    return { ...p, closedAt: now, exit: mark, pnl: -p.margin - p.fee, liquidated: true };
+    return { ...p, closedAt: now, exit: mark, pnl: -p.margin - p.fee, liquidated: true, exitReason: 'liquidation' as const };
   });
   return changed ? { ...a, positions } : a;
 }

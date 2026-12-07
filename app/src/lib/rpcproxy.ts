@@ -128,3 +128,29 @@ export async function upstreamHealth(upstreams: string[], f: typeof fetch = fetc
     } catch (e) { return { host, ok: false, ms: Date.now() - t0, error: String((e as Error).message ?? e) }; }
   }));
 }
+
+export const SCAN_PREFIXES = ['SOL', 'Will SOL', 'TW:SOL'];
+const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/**
+ * One pm-AMM market scan (unresolved markets in a collateral whose name starts with prefix), tried on each
+ * upstream in order. Used by GET /api/scan, which the CDN caches so visitors share one scan.
+ */
+export async function scanMarkets(upstreams: string[], prefix: string, mint: string, f: typeof fetch = fetch): Promise<{ status: number; body: unknown }> {
+  if (!SCAN_PREFIXES.includes(prefix) || !BASE58.test(mint)) return { status: 400, body: { error: 'bad prefix or mint' } };
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getProgramAccounts', params: [PM_AMM_PROGRAM, { encoding: 'base64', filters: [
+    { dataSize: 443 },
+    { memcmp: { offset: 48, bytes: mint, encoding: 'base58' } },
+    { memcmp: { offset: 312, bytes: '1', encoding: 'base58' } },
+    { memcmp: { offset: 315, bytes: btoa(prefix), encoding: 'base64' } },
+  ] }] });
+  for (const u of upstreams) {
+    try {
+      const r = await f(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+      if (!r.ok) continue;
+      const j: any = await r.json();
+      if (Array.isArray(j?.result)) return { status: 200, body: { rows: j.result, at: Date.now() } };
+    } catch { /* next upstream */ }
+  }
+  return { status: 502, body: { error: 'all RPC upstreams failed' } };
+}

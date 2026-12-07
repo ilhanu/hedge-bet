@@ -42,10 +42,13 @@ const b64 = (s: string) => btoa(s);
  * on chain by collateral mint, resolved = false and name prefix, so we never download the ~11k
  * other markets. Pool size comes from each vault.
  */
-export async function discoverMarkets(rpc: any, pm: PmAmm, collateralMint: string): Promise<Market[]> {
+export type Scan = (prefix: string) => Promise<{ pubkey: string; account: { data: [string, string] } }[]>;
+
+export async function discoverMarkets(rpc: any, pm: PmAmm, collateralMint: string, scan?: Scan): Promise<Market[]> {
   const seen = new Map<string, Uint8Array>();
   for (const prefix of NAME_PREFIXES) {
-    const rows = await rpc.getProgramAccounts(PM_AMM_PROGRAM, {
+    const cached = scan ? await scan(prefix).catch(() => null) : null;
+    const rows = cached ?? await rpc.getProgramAccounts(PM_AMM_PROGRAM, {
       encoding: 'base64',
       filters: [
         { dataSize: 443n },

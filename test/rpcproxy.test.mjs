@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRpcProxy, createLimiter, refuse, upstreamsFromEnv, PM_AMM_PROGRAM } from '../app/src/lib/rpcproxy.ts';
+import { createRpcProxy, createLimiter, refuse, upstreamsFromEnv, scanMarkets, PM_AMM_PROGRAM } from '../app/src/lib/rpcproxy.ts';
 
 const ok = (result) => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 });
 const call = (method, params = []) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
@@ -54,4 +54,16 @@ test('rpc proxy: identical market scans are served from a short cache with the c
   assert.equal(calls, 1);
   assert.equal(JSON.parse(b.text).id, 7);
   assert.deepEqual(JSON.parse(b.text).result, JSON.parse(a.text).result);
+});
+
+test('scanMarkets: validates input, falls through failing upstreams, returns rows', async () => {
+  const mint = '3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ';
+  assert.equal((await scanMarkets(['https://a'], 'BTC', mint)).status, 400);
+  assert.equal((await scanMarkets(['https://a'], 'SOL', 'nope')).status, 400);
+  const seen = [];
+  const f = async (u, init) => { seen.push(u); const b = JSON.parse(init.body); assert.equal(b.method, 'getProgramAccounts'); return u === 'https://bad' ? new Response('x', { status: 403 }) : new Response(JSON.stringify({ result: [{ pubkey: 'p' }] }), { status: 200 }); };
+  const r = await scanMarkets(['https://bad', 'https://good'], 'SOL', mint, f);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.rows, [{ pubkey: 'p' }]);
+  assert.deepEqual(seen, ['https://bad', 'https://good']);
 });

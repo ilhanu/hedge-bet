@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
-import { createRpcProxy, upstreamHealth, upstreamsFromEnv } from './src/lib/rpcproxy.ts';
+import { createRpcProxy, scanMarkets, upstreamHealth, upstreamsFromEnv } from './src/lib/rpcproxy.ts';
 import { createDrip, handleDrip, parseKey } from './src/lib/drip.ts';
 
 const ds = fileURLToPath(new URL('../design-system/', import.meta.url));
@@ -52,6 +52,11 @@ function rpcProxyDev() {
       const proxy = createRpcProxy({ upstreams: ups });
       const env = process.env as Record<string, string | undefined>;
       const drip = env.HB_DRIP_KEY ? createDrip({ rpcUrls: ups, key: parseKey(env.HB_DRIP_KEY) }) : null;
+      server.middlewares.use('/api/scan', async (req: any, res: any) => {
+        const q = new URL(req.url, 'http://x').searchParams;
+        const { status, body } = await scanMarkets(ups, q.get('prefix') ?? '', q.get('mint') ?? '');
+        res.statusCode = status; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body));
+      });
       server.middlewares.use('/api/drip', (req: any, res: any) => {
         let body = '';
         req.on('data', (c: any) => { body += c; });

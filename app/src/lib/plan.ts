@@ -26,6 +26,8 @@ export class PlanError extends Error {
  */
 /** A strike this close to entry protects almost nothing; rank it after meaningful ones. */
 export const MIN_STRIKE_DISTANCE = 0.02;
+/** Preferred protection horizon: long enough to matter, short enough to stay cheap. */
+export const HORIZON_MIN = 12 * 3600, HORIZON_MAX = 21 * 86400;
 
 /**
  * Hedge markets for a trade, best first: liquid with time left, then a meaningful strike (at least 2% from
@@ -40,10 +42,21 @@ export function eligible(markets: Market[], side: Side, entry: number, now = Dat
     return d >= MIN_STRIKE_DISTANCE && !pastLiq ? 0 : 1;
   };
   const anchor = liquidation ?? entry;
+  // Strikes in 3%-of-entry buckets by distance to the anchor: nearer liquidation protects more; within a
+  // bucket the nearest expiry wins (cheapest), then the exact distance.
+  const bucket = (m: Market) => Math.floor(Math.abs(anchor - m.terms!.strike) / (entry * 0.03));
+  // Outcome prices near 0 or 1 are thin devnet pools or already-decided markets: rank them last.
+  const sane = (m: Market) => {
+    if (!(typeof m.priceYes === 'number' && m.priceYes >= 0)) return 0;
+    const o = hedgeOutcome(side, entry, m.terms!.strike, m.terms!.kind);
+    const c = o === 'yes' ? m.priceYes : 1 - m.priceYes;
+    return c >= 0.01 && c <= 0.9 ? 0 : 1;
+  };
+  const horizon = (m: Market) => (m.endTs - now >= HORIZON_MIN && m.endTs - now <= HORIZON_MAX ? 0 : 1);
   return markets
     .filter((m) => m.terms && !m.resolved && m.endTs - now > MIN_TIME_LEFT && m.poolUsd >= MIN_POOL_USD
       && hedgeOutcome(side, entry, m.terms.strike, m.terms.kind))
-    .sort((a, b) => good(a) - good(b) || band(a) - band(b) || a.endTs - b.endTs
+    .sort((a, b) => good(a) - good(b) || band(a) - band(b) || sane(a) - sane(b) || horizon(a) - horizon(b) || bucket(a) - bucket(b) || a.endTs - b.endTs
       || Math.abs(anchor - a.terms!.strike) - Math.abs(anchor - b.terms!.strike));
 }
 

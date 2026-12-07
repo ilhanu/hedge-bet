@@ -28,9 +28,18 @@ export const pm = createPmAmm({ sdk, web3, spl, connection, collateralMint: COLL
 
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 
+/** Shared, CDN-cached scan (GET /api/scan); null -> the caller scans the chain directly. */
+const scanViaApi = async (prefix: string) => {
+  const r = await fetch('/api/scan?prefix=' + encodeURIComponent(prefix) + '&mint=' + COLLATERAL_MINT);
+  if (!r.ok) throw new Error('scan ' + r.status);
+  const j = await r.json();
+  if (!Array.isArray(j.rows)) throw new Error('scan: bad response');
+  return j.rows;
+};
+
 /** Open SOL markets found on chain, plus any extra markets we hold positions in (e.g. expired ones to claim). */
 export async function loadMarkets(extra: string[] = []): Promise<Market[]> {
-  const found = await discoverMarkets(rpc, pm, COLLATERAL_MINT);
+  const found = await discoverMarkets(rpc, pm, COLLATERAL_MINT, scanViaApi);
   const missing = extra.filter((a) => !found.some((m) => m.address === a));
   const more = missing.length ? await pm.fetchMarkets(missing) : [];
   return [...found, ...more.map((m) => ({ ...m, terms: parseTerms(m.name), poolUsd: 0 }))];
@@ -145,7 +154,7 @@ export const savePaper = (owner: string, a: PaperAccount) => localStorage.setIte
  * Devnet: the hedge is a real devnet swap; the perp is simulated and only recorded after the
  * swap confirms, so a failed hedge never leaves a dangling perp.
  */
-export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: string, sig?: string) => void): Promise<{ sig: string | null; child?: number }> {
+export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: string, sig?: string) => void, triggers: { tp?: number; sl?: number } = {}): Promise<{ sig: string | null; child?: number }> {
   const owner = c.account.address;
   if (!PAPER_PERPS) {
     const { ixs, child } = await openInstructions(phx, pm, owner, plan);
@@ -159,6 +168,6 @@ export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: 
     sig = await sendIxs(c, await pm.buildSwap(owner, plan.market, dir, plan.amountIn, plan.minOut), SWAP_CU, onStage);
   }
   const hedge = plan.hedge && plan.market && sig ? { market: plan.market.address, name: plan.market.name, outcome: plan.hedge.outcome, tokens: plan.hedge.tokens, premium: plan.hedge.premium, sig } : null;
-  savePaper(owner, openPaper(loadPaper(owner), { side: plan.perp.side, size: plan.perp.size, entry: plan.perp.avgPrice, margin: plan.perp.margin, liquidation: plan.perp.liquidation, fee: plan.perp.fee, hedge }));
+  savePaper(owner, openPaper(loadPaper(owner), { side: plan.perp.side, size: plan.perp.size, entry: plan.perp.avgPrice, margin: plan.perp.margin, liquidation: plan.perp.liquidation, fee: plan.perp.fee, hedge, ...triggers }));
   return { sig };
 }
