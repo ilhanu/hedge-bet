@@ -12,6 +12,7 @@ import { executeOpen, phx, pm } from './chain';
 import { useFeed, useMarketStats } from './market';
 import { EXPLORER, PAPER_PERPS, SOL_FAUCET_URL } from './config';
 import { Icon, Spinner } from './ui';
+import { TradePreview } from './TradePreview';
 import type { Connected } from './wallet';
 
 const { SideToggle } = DS;
@@ -49,6 +50,8 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
   const [tp, setTp] = useState('');
   const [sl, setSl] = useState('');
   const [plan, setPlan] = useState<Executable | null>(null);
+  const [planKey, setPlanKey] = useState('');
+  const [pickOpen, setPickOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [stage, setStage] = useState<string | null>(null);
   const [pendingSig, setPendingSig] = useState<string | null>(null);
@@ -69,9 +72,9 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
     const n = ++seq.current;
     try {
       const p = await makePlan(phx, pm, markets, inputs, chosen || undefined);
-      if (n === seq.current) { setPlan(p); setProblem(null); }
+      if (n === seq.current) { setPlan(p); setPlanKey(key); setProblem(null); }
     } catch (e) {
-      if (n === seq.current) { setPlan(null); setProblem(e instanceof PlanError ? e.message : String((e as Error).message ?? e)); }
+      if (n === seq.current) { setPlan(null); setPlanKey(key); setProblem(e instanceof PlanError ? e.message : String((e as Error).message ?? e)); }
     }
   }
   // Re-plan on input changes (debounced) and keep following the live book.
@@ -81,7 +84,7 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
 
   const choices = useMemo(() => (plan ? eligible(markets, side, plan.perp.avgPrice, Date.now() / 1000, plan.perp.liquidation).slice(0, 30) : []), [markets, side, plan?.perp.avgPrice, plan?.perp.liquidation]);
   const selected = plan?.market?.address ?? '';
-  const visibleChoices = showAll ? choices : choices.slice(0, 4).concat(choices.slice(4).filter((m) => m.address === selected));
+  const visibleChoices = (showAll ? choices : choices.slice(0, 4).concat(choices.slice(4).filter((m) => m.address === selected))).length ? (showAll ? choices : choices.slice(0, 4).concat(choices.slice(4).filter((m) => m.address === selected))) : choices.slice(0, 1);
   const needMargin = plan ? Math.max(0, plan.perp.margin + plan.perp.fee - margin) : 0;
   const needUsdc = plan?.hedge && usdc !== null ? Math.max(0, plan.hedge.premium - usdc) : 0;
   const balanceUnknown = !!conn && !!plan?.hedge && usdc === null;
@@ -162,23 +165,39 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
             <p className="msg"><Icon name="info" size={14} /> {plan ? 'No open pm-AMM market protects this trade right now. You can still trade the perp on its own.' : 'Loading hedge markets…'}</p>
           ) : (
             <div className="hm-list" role="radiogroup" aria-labelledby="mkt-label">
-              {visibleChoices.map((m, i) => {
+              {(pickOpen ? visibleChoices : visibleChoices.filter((m) => m.address === selected).slice(0, 1)).map((m, i) => {
                 const c = plan ? payChance(m, side, plan.perp.avgPrice) : null;
                 const on = m.address === selected;
                 return (
-                  <button key={m.address} type="button" role="radio" aria-checked={on} className={'hm' + (on ? ' is-on' : '')} onClick={() => setChosen(m.address)}>
-                    <span className="hm-main"><b>{paysLabel(side, m.terms!.strike)}</b>{i === 0 && !showAll ? <span className="hm-tag">Suggested</span> : null}</span>
+                  <button key={m.address} type="button" role="radio" aria-checked={on} className={'hm' + (on ? ' is-on' : '')} onClick={() => { if (pickOpen) { setChosen(m.address); setPickOpen(false); setShowAll(false); } else setPickOpen(true); }}>
+                    <span className="hm-main"><b>{paysLabel(side, m.terms!.strike)}</b>{m.address === choices[0]?.address ? <span className="hm-tag">Suggested</span> : null}</span>
                     <span className="hm-meta">{until(m.endTs)} · pool {usdCompact(m.poolUsd)}</span>
                     <span className="hm-chance" title="Market-implied chance that this hedge pays"><b>{chanceText(c)}</b><small>chance</small></span>
                   </button>
                 );
               })}
-              {choices.length > 4 && <button type="button" className="hm-more" onClick={() => setShowAll((v) => !v)}>{showAll ? 'Show fewer' : 'Show all ' + choices.length + ' markets'}</button>}
+              {!pickOpen && choices.length > 1 && <button type="button" className="hm-more" onClick={() => setPickOpen(true)}>Change market ({choices.length} fit)</button>}
+              {pickOpen && choices.length > 4 && <button type="button" className="hm-more" onClick={() => setShowAll((v) => !v)}>{showAll ? 'Show fewer' : 'Show all ' + choices.length + ' markets'}</button>}
+              {pickOpen && <button type="button" className="hm-more is-muted" onClick={() => { setPickOpen(false); setShowAll(false); }}>Done</button>}
             </div>
           )}
         </div>
       )}
 
+      </fieldset>
+
+      <TradePreview plan={plan} stale={!!plan && planKey !== key} />
+
+      {problem && <p className="msg is-warn" role="status"><Icon name="alert" size={14} /> {problem}</p>}
+      {plan?.note && hedgePct > 0 && <p className="msg" role="status"><Icon name="info" size={14} /> {plan.note}</p>}
+      {needSol && <p className="msg is-warn"><Icon name="alert" size={14} /> The hedge is a devnet transaction and needs a little devnet SOL for fees. Use “Get free test funds”, <a href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">the Solana faucet</a>, or set protection to Off.</p>}
+
+      <button className={'btn btn-cta' + (side === 'short' ? ' is-short' : ' is-long')} disabled={cta.disabled} onClick={cta.action ?? open}>
+        {(stage || faucetBusy) && <Spinner />} {cta.label}{!cta.action && !stage && plan && !cta.disabled ? ' · ' + usd(plan.perp.notional, 0) : ''}
+      </button>
+      {pendingSig && <p className="msg" role="status"><Spinner /> Sent, waiting for confirmation. <a href={EXPLORER(pendingSig)} target="_blank" rel="noreferrer">View transaction</a></p>}
+
+      <fieldset className="ticket-fields" disabled={!!stage}>
       {PAPER_PERPS && (
         <div className="fld">
           <label className="check"><input type="checkbox" checked={useTpSl} onChange={(e) => setUseTpSl(e.target.checked)} /> Take profit / Stop loss</label>
@@ -203,7 +222,9 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
 
       </fieldset>
 
-      <dl className="sum" aria-live="polite">
+      <details className="adv details">
+      <summary>Order details</summary>
+      <dl className="sum">
         <div><dt>Entry price</dt><dd>{plan ? price(plan.perp.avgPrice) : '—'}</dd></div>
         <div><dt>Liquidation price</dt><dd className="is-liq">{plan ? price(plan.perp.liquidation) : '—'}</dd></div>
         <div><dt>Margin{PAPER_PERPS ? ' (paper)' : ''}</dt><dd>{plan ? usd(plan.perp.margin) : '—'}</dd></div>
@@ -216,15 +237,7 @@ export function Trade({ markets, conn, margin, usdc, sol, onDone, onError, onCon
         <div title="Phoenix mainnet funding rate, settled hourly on your position"><dt>Funding (per hour)</dt><dd>{plan && stats ? signedUsd(-(side === 'long' ? 1 : -1) * plan.perp.notional * stats.fundingPerHour, 3) : '—'}<small>{stats ? pct(stats.fundingPerHour, 4) + '/h, ' + (stats.fundingPerHour >= 0 ? 'longs pay shorts' : 'shorts pay longs') : ''}</small></dd></div>
         <div className="sum-total"><dt>Total</dt><dd>{plan ? usd(upfront(plan)) : '—'}</dd></div>
       </dl>
-
-      {problem && <p className="msg is-warn" role="status"><Icon name="alert" size={14} /> {problem}</p>}
-      {plan?.note && hedgePct > 0 && <p className="msg" role="status"><Icon name="info" size={14} /> {plan.note}</p>}
-      {needSol && <p className="msg is-warn"><Icon name="alert" size={14} /> The hedge is a devnet transaction and needs a little devnet SOL for fees. Use “Get free test funds”, <a href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">the Solana faucet</a>, or set protection to Off.</p>}
-
-      <button className={'btn btn-cta' + (side === 'short' ? ' is-short' : ' is-long')} disabled={cta.disabled} onClick={cta.action ?? open}>
-        {(stage || faucetBusy) && <Spinner />} {cta.label}{!cta.action && !stage && plan && !cta.disabled ? ' · ' + usd(plan.perp.notional, 0) : ''}
-      </button>
-      {pendingSig && <p className="msg" role="status"><Spinner /> Sent, waiting for confirmation. <a href={EXPLORER(pendingSig)} target="_blank" rel="noreferrer">View transaction</a></p>}
+      </details>
       <p className="fine">{PAPER_PERPS ? 'Perp is paper-traded at live Phoenix prices. The hedge is a real devnet transaction and the perp is only recorded once it confirms.' : 'Perp and hedge execute in one transaction: both fill or neither does.'} The hedge pays at expiry; the perp can be liquidated before that.</p>
       <Explain />
     </section>
