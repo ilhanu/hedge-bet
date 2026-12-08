@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { Wallet } from '@wallet-standard/base';
 import { usd } from './format';
 import { Trade } from './Trade';
+import { TradePreview } from './TradePreview';
 import type { Asset } from './lib/discover';
 import { Header } from './Header';
 import { Explain } from './Explain';
@@ -99,13 +100,19 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
   const [sol, setSol] = useState<number | null>(null);
   const [balances, setBalances] = useState<Balances>({});
   const [rpcOk, setRpcOk] = useState<boolean | null>(null);
-  const [plan, setPlan] = useState<Executable | null>(null);
+  const [quote, setQuote] = useState<{ plan: Executable | null; stale: boolean }>({ plan: null, stale: false });
+  const { plan, stale } = quote;
+  const setPlan = useCallback((p: Executable | null, s: boolean) => setQuote({ plan: p, stale: s }), []);
+  const [desktop, setDesktop] = useState(() => matchMedia('(min-width: 901px) and (min-height: 620px)').matches);
   const [chartTab, setChartTab] = useState<'price' | 'payoff' | 'book'>('price');
   useEffect(() => {
-    const wide = matchMedia('(min-width: 1281px)');
+    const wide = matchMedia('(min-width: 1101px)');
+    const workspace = matchMedia('(min-width: 901px) and (min-height: 620px)');
     const sync = () => { if (wide.matches) setChartTab(tab => tab === 'book' ? 'price' : tab); };
+    const syncWorkspace = () => setDesktop(workspace.matches);
     wide.addEventListener('change', sync);
-    return () => wide.removeEventListener('change', sync);
+    workspace.addEventListener('change', syncWorkspace);
+    return () => { wide.removeEventListener('change', sync); workspace.removeEventListener('change', syncWorkspace); };
   }, []);
 
   const [posTab, setPosTab] = useState<'open' | 'history' | 'funding' | 'tokens'>('open');
@@ -250,15 +257,23 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
     ? toast({ tone: 'info', title: 'Cancelled', body: 'Nothing was sent. You rejected the request in your wallet.' })
     : toast({ tone: 'error', title: 'Action failed', body: /\b429\b|rate.?limit|too many requests/i.test(msg) ? 'The Solana devnet RPC is busy right now. Nothing was lost; try again in a few seconds.' : msg || 'Unknown error' });
 
-  async function getTestUsdc() {
-    if (!owner) return;
+  async function getTestUsdc(requestUsdc = false) {
+    if (!owner || faucetBusy) return;
     setFaucetBusy(true);
     try {
-      const r = await getTestFunds(owner, { usdc: (usdc ?? 0) < 50, sol: (sol ?? 0) < 0.02 });
+      const needSol = (sol ?? 0) < 0.02;
+      const r = await getTestFunds(owner, { usdc: requestUsdc || (usdc ?? 0) < 50, sol: needSol });
       const got = [r.usdc ? usd(r.usdc, 0) + ' test USDC' : '', r.sol ? r.sol + ' devnet SOL' : ''].filter(Boolean).join(' + ');
-      if (got) toast({ tone: 'success', title: 'Sent ' + got, body: r.problems.length ? r.problems.join(' ') : 'Balances update in a few seconds.', href: r.sigs[0] ? EXPLORER(r.sigs[0]) : undefined });
-      else if (r.problems.length) toast({ tone: 'error', title: 'Could not get test funds', body: r.problems.join(' ') + ((sol ?? 0) < 0.006 ? ' Devnet SOL is also available at faucet.solana.com.' : ''), href: (sol ?? 0) < 0.006 ? SOL_FAUCET_URL : undefined, hrefLabel: 'Open Solana faucet' });
-      else toast({ tone: 'info', title: 'You already have enough test funds' });
+      const solFallback = needSol && (sol ?? 0) < 0.006 && !r.sol && r.problems.length > 0;
+      if (got || r.problems.length) toast({
+        tone: got ? 'success' : 'error', title: got ? 'Sent ' + got : 'Could not get test funds',
+        body: solFallback ? (!r.usdc && r.problems[0]?.startsWith('pm-AMM') ? r.problems[0] + ' ' : '') +
+          'Automatic funding for fees is unavailable. You can get devnet SOL from the Solana faucet or turn cover Off to paper-trade.'
+          : r.problems.join(' ') || 'Balances update in a few seconds.',
+        href: solFallback ? SOL_FAUCET_URL : r.sigs[0] ? EXPLORER(r.sigs[0]) : undefined,
+        hrefLabel: solFallback ? 'Open Solana faucet' : undefined,
+      });
+      else toast({ tone: 'info', title: 'No test funds sent', body: 'Check your wallet balance or try a smaller hedge.' });
       setTimeout(refreshAccount, 2500); setTimeout(refreshAccount, 8000);
     } finally { setFaucetBusy(false); }
   }
@@ -275,8 +290,9 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
     } catch (e) { fail((e as Error).message); } finally { setBusy(false); }
   }
 
-  const usdcOk = (usdc ?? 0) >= 10, solOk = (sol ?? 1) >= 0.006;
-  const needsSetup = PAPER_PERPS && usdc !== null && sol !== null && (!usdcOk || !solOk);
+  const lowUsdc = usdc !== null && usdc < 10;
+  const lowSol = sol !== null && sol < 0.006;
+  const needsSetup = PAPER_PERPS && conn && (lowUsdc || lowSol);
   const margin = PAPER_PERPS ? paper?.balance ?? 0 : trader?.collateral ?? 0;
   const openCount = PAPER_PERPS ? (paper ? openPositions(paper).length : 0) : trader?.children.filter((c) => c.size !== 0).length ?? 0;
   const holdings = holdingsOf(markets, balances);
@@ -288,11 +304,12 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
   return (
     <div hidden={!active}><div className="shell">
       <a className="skip" href={"#ticket-" + asset}>Skip to order ticket</a>
-      <Header asset={asset} onAsset={onAsset} conn={conn} onConnect={onConnect} onDisconnect={onDisconnect} balance={usdc} />
+      <Header asset={asset} onAsset={onAsset} conn={conn} onConnect={onConnect} onDisconnect={onDisconnect} balance={usdc}
+        onFaucet={() => getTestUsdc(true)} faucetBusy={faucetBusy} />
       {PAPER_PERPS && notice && (
         <div className="banner" role="note">
           <Icon name="info" size={16} />
-          <span><strong>Devnet demo.</strong> Perps are paper-traded against the live Phoenix order book; hedges are real pm-AMM trades on Solana devnet with test USDC.</span>
+          <span><strong>Paper perps, on-chain hedges.</strong> Hedges use free test USDC on Solana devnet. No real funds.</span>
           <button className="ui-iconbtn" aria-label="Dismiss" onClick={onDismissNotice}><Icon name="x" size={14} /></button>
         </div>
       )}
@@ -313,15 +330,29 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
               </div>
             </div>
             <div className="chart-split">
-              <div>
+              <div className="chart-view" data-tab={chartTab}>
                 {chartTab === 'price'
                   ? <PriceChart symbol={asset} candles={f.candles} timeframe={f.timeframe} onTimeframe={(tf) => feed.setTimeframe(tf)} last={mark} overlays={overlays} />
                   : chartTab === 'book' ? <OrderBook />
                   : plan?.hedge ? <PayoffChart plan={plan} /> : <div className="chart-empty">{plan ? 'Turn protection on and pick a market to compare outcomes with and without it.' : 'Set up a trade in the ticket to see its payoff.'}</div>}
               </div>
-              <div className="ob-side"><OrderBook /></div>
+              {chartTab !== 'book' && <div className="ob-side"><OrderBook /></div>}
             </div>
           </section>
+
+          {desktop && <section className="quote-panel" aria-label="Order preview"><TradePreview plan={plan} stale={stale} /></section>}
+
+          {needsSetup && (
+            <section className="card test-funds" aria-label="Test funds">
+              <p className="fine">
+                {lowUsdc && lowSol ? 'Hedges need test USDC (mUSDC) and devnet SOL. ' : lowUsdc ? 'Hedges use free test USDC (mUSDC). ' : 'Hedges need devnet SOL for fees. '}
+                {lowSol && <a href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">SOL faucet</a>}
+              </p>
+              <button className="btn btn-sm btn-primary acct-faucet" onClick={() => getTestUsdc()} disabled={faucetBusy}>
+                {faucetBusy ? <Spinner /> : <Icon name="drop" size={14} />} {faucetBusy ? 'Requesting…' : 'Get free test funds'}
+              </button>
+            </section>
+          )}
 
           <section className="card pos-card" aria-label="Your positions">
             <div className="card-head">
@@ -333,64 +364,44 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
               </div>
               {conn && PAPER_PERPS && equity !== null && <span className="hb-caption">{asset} paper equity <b className="num">{usd(equity)}</b></span>}
             </div>
-            {conn && posTab === 'open' && <div className="pos-hedges">
-              <strong>Hedge balances</strong>
-              {holdings.length ? <>{holdings.slice(0, 3).map(h => <button key={h.market.address + h.outcome}
-                type="button" className="hedge-balance" title={h.market.name} onClick={() => setPosTab('tokens')}>
-                <span>{h.market.name}</span> <b>{(h.amount / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 })} {h.outcome.toUpperCase()}</b>
-              </button>)}{holdings.length > 3 && <button className="guide-link" onClick={() => setPosTab('tokens')}>+{holdings.length - 3} more</button>}</>
-              : <span className="hb-caption">{rpcOk === false ? 'Balances unavailable' : 'No tokens shown'}</span>}
-            </div>}
-            {!conn ? (
-              <div className="empty">
-                <strong>{restoring ? 'Restoring your wallet…' : 'Connect a wallet to see your positions'}</strong>
-                {!restoring && <button className="btn btn-primary" onClick={onConnect}><Icon name="wallet" size={16} /> Connect wallet</button>}
-              </div>
-            ) : posTab === 'open' ? (
-              PAPER_PERPS ? (paper && <PaperOpen conn={conn} account={paper} markets={markets} balances={balances} mark={mark} takerFee={takerFee} fundingPerHour={stats?.fundingPerHour ?? null} onDone={done} onError={fail} />)
-                : <PhoenixOpen conn={conn} children={trader?.children ?? []} markets={markets} balances={balances} mark={mark} onDone={done} onError={fail} />
-            ) : posTab === 'history' && paper ? <PaperHistory account={paper} />
-              : posTab === 'funding' && paper ? <FundingHistory account={paper} />
-              : <Holdings conn={conn} markets={markets} balances={balances} onDone={done} onError={fail} />}
+            <div className="pos-body" role="region" aria-label="Position data" tabIndex={0}>
+              {conn && posTab === 'open' && holdings.length > 0 && <div className="pos-hedges">
+                <strong>Hedge balances</strong>
+                {holdings.slice(0, 3).map(h => <button key={h.market.address + h.outcome}
+                  type="button" className="hedge-balance" title={h.market.name} onClick={() => setPosTab('tokens')}>
+                  <span>{h.market.name}</span> <b>{(h.amount / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 })} {h.outcome.toUpperCase()}</b>
+                </button>)}{holdings.length > 3 && <button className="guide-link" onClick={() => setPosTab('tokens')}>+{holdings.length - 3} more</button>}
+              </div>}
+              {!conn ? (
+                <div className="empty">
+                  <strong>{restoring ? 'Restoring your wallet…' : 'Connect a wallet to see your positions'}</strong>
+                  {!restoring && <button className="btn btn-primary" onClick={onConnect}><Icon name="wallet" size={16} /> Connect wallet</button>}
+                </div>
+              ) : posTab === 'open' ? (
+                PAPER_PERPS ? (paper && <PaperOpen conn={conn} account={paper} markets={markets} balances={balances} mark={mark} takerFee={takerFee} fundingPerHour={stats?.fundingPerHour ?? null} onDone={done} onError={fail} />)
+                  : <PhoenixOpen conn={conn} children={trader?.children ?? []} markets={markets} balances={balances} mark={mark} onDone={done} onError={fail} />
+              ) : posTab === 'history' && paper ? <PaperHistory account={paper} />
+                : posTab === 'funding' && paper ? <FundingHistory account={paper} />
+                : <Holdings conn={conn} markets={markets} balances={balances} onDone={done} onError={fail} />}
+            </div>
           </section>
-          {conn && (
+          {conn && !PAPER_PERPS && trader && (
             <section className="card acct-card" id={"trading-account-" + asset} aria-label="Account">
-              {PAPER_PERPS ? (
-                <>
-                  <div className="stat"><span>{asset} paper margin</span><b className="num">{paper ? usd(paper.balance) : '—'}</b></div>
-                  <div className="stat"><span>Wallet USDC <small className="tag-devnet">devnet</small></span><b className="num">{usdc === null ? <Spinner /> : usd(usdc)}</b></div>
-                  {needsSetup && (
-                    <ol className="setup" aria-label="Get ready to trade">
-                      <li className="is-done"><Icon name="check" size={14} /> Wallet connected</li>
-                      <li className={usdcOk ? 'is-done' : ''}><Icon name={usdcOk ? 'check' : 'drop'} size={14} /> Test USDC for hedges <span>{usdcOk ? 'ready' : 'needed'}</span></li>
-                      <li className={solOk ? 'is-done' : ''}><Icon name={solOk ? 'check' : 'drop'} size={14} /> Devnet SOL for network fees <span>{solOk ? 'ready' : 'needed'}</span></li>
-                    </ol>
-                  )}
-                  <button className={'btn acct-faucet ' + (needsSetup ? 'btn-primary' : 'btn-sm btn-ghost')} onClick={getTestUsdc} disabled={faucetBusy}>
-                    {faucetBusy ? <Spinner /> : <Icon name="drop" size={14} />} {faucetBusy ? 'Sending test funds…' : needsSetup ? 'Get free test funds' : 'Top up test funds'}
-                  </button>
-                  {needsSetup && <p className="fine acct-note">One click: 1,000 test USDC from the pm-AMM faucet plus a little devnet SOL for fees. Devnet only, no real value.</p>}
-                </>
-              ) : trader && (
-                <>
-                  <div className="stat"><span>Wallet USDC</span><b className="num">{usdc === null ? '—' : usd(usdc)}</b></div>
-                  <div className="stat"><span>Phoenix margin</span><b className="num">{trader.registered ? usd(trader.collateral) : 'Not activated'}</b></div>
-                  {!trader.registered
-                    ? <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => account('activate')}>Activate Phoenix account</button>
-                    : <div className="acct-move">
-                        <div className="money is-sm"><span aria-hidden="true">$</span><input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="USDC amount" /></div>
-                        <button className="btn btn-sm" disabled={busy} onClick={() => account('deposit')}>Deposit</button>
-                        <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => account('withdraw')}>Withdraw</button>
-                      </div>}
-                </>
-              )}
+              <div className="stat"><span>Phoenix margin</span><b className="num">{trader.registered ? usd(trader.collateral) : 'Not activated'}</b></div>
+              {!trader.registered
+                ? <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => account('activate')}>Activate Phoenix account</button>
+                : <div className="acct-move">
+                    <div className="money is-sm"><span aria-hidden="true">$</span><input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="USDC amount" /></div>
+                    <button className="btn btn-sm" disabled={busy} onClick={() => account('deposit')}>Deposit</button>
+                    <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => account('withdraw')}>Withdraw</button>
+                  </div>}
             </section>
           )}
         </div>
 
         <aside className="col-side" id={"ticket-" + asset}>
           <Trade active={active} lotSize={lotSize} markets={markets} conn={conn} margin={margin} usdc={usdc} sol={sol} onDone={done} onError={fail} onConnect={onConnect}
-            onFaucet={getTestUsdc} faucetBusy={faucetBusy} onPlan={setPlan} />
+            onFaucet={getTestUsdc} faucetBusy={faucetBusy} onPlan={setPlan} inlinePreview={!desktop} />
         </aside>
       </main>
       <Footer rpcOk={rpcOk} onGuide={onGuide} theme={theme} toggleTheme={toggleTheme} />

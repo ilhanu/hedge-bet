@@ -27,7 +27,7 @@ export function Footer({ rpcOk, onGuide, theme, toggleTheme }: {
           <button className="guide-link" onClick={onGuide}>Quick start</button>
           <a href={PHOENIX_URL} target="_blank" rel="noreferrer">Phoenix</a>
           <a href={PM_AMM_URL} target="_blank" rel="noreferrer">pm-AMM</a>
-          {CLUSTER === 'devnet' && <a href={FAUCET_URL} target="_blank" rel="noreferrer">USDC faucet</a>}
+          {CLUSTER === 'devnet' && <a href={FAUCET_URL} target="_blank" rel="noreferrer">Test USDC faucet</a>}
           {CLUSTER === 'devnet' && <a href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">SOL faucet</a>}
         </nav>
         <div className="sbar-end">

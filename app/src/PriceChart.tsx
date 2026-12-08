@@ -27,7 +27,11 @@ export function PriceChart({ candles, timeframe, onTimeframe, last, overlays, lo
   const [H, setH] = useState(380);
   useEffect(() => {
     const el = box.current; if (!el) return;
-    const ro = new ResizeObserver(([e]) => { setW(Math.max(280, Math.round(e.contentRect.width))); setH(e.contentRect.width < 560 ? 280 : 380); });
+    const ro = new ResizeObserver(([{ contentRect }]) => {
+      if (!contentRect.width || !contentRect.height) return;
+      setW(Math.round(contentRect.width));
+      setH(Math.round(contentRect.height));
+    });
     ro.observe(el); return () => ro.disconnect();
   }, []);
   const [hover, setHover] = useState<number | null>(null);

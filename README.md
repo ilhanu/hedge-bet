@@ -106,9 +106,10 @@ at the live price.
 ## User flow
 
 1. Connect any Wallet Standard wallet (Phantom, Solflare, Backpack, …). The last wallet reconnects silently on reload.
-   On devnet a checklist appears until the wallet is ready; **Get free test funds** gets 1,000 mUSDC from the pm-AMM
-   faucet and 0.05 devnet SOL from `/api/drip` (the pm-AMM faucet currently sends no SOL). If the faucet refuses, the
-   drip sends 250 mUSDC instead.
+   The test USDC balance sits next to the wallet. On devnet, **Get free test funds** requests mUSDC from the pm-AMM
+   faucet and 0.05 devnet SOL from `/api/drip` if needed. When pm-AMM is unavailable, the drip can send 25 mUSDC
+   from its reserve. The drip requires a funded, devnet-only `HB_DRIP_KEY` on the deployment. If SOL funding
+   fails, use the Solana faucet in the footer. Circle test USDC is not the hedge collateral mint.
 2. The demo starts with paper margin; no Phoenix deposit is required. On the mainnet build, activate and fund your Phoenix account first.
 3. Pick side, USD size, leverage and cover. Review margin, liquidation, hedge premium, strike and expiry.
    The suggested market balances pool depth, strike, implied chance and expiry, and must quote the requested cover.

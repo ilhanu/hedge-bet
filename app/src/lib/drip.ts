@@ -14,7 +14,7 @@ const SYSTEM = '11111111111111111111111111111111';
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 const ATA = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
 export const DRIP_SOL = 0.05;          // ~25 hedged trades worth of fees + token-account rent
-export const DRIP_USDC = 250;          // only when the pm-AMM faucet fails
+export const DRIP_USDC = 25;           // starter balance when the pm-AMM faucet is capped
 export const SOL_LOW = 0.02;           // only top up wallets below this
 export const USDC_LOW = 20;
 
@@ -57,9 +57,16 @@ export function createDrip({ rpcUrls, key }: { rpcUrls: string[]; key: Uint8Arra
       rpc.getTokenAccountBalance(address(await ata(to)), { commitment: 'confirmed' }).send().then((r) => Number(r.value.amount) / 1e6).catch(() => 0),
     ]);
     const sendSol = solBal < SOL_LOW;
-    const sendUsdc = wantUsdc && usdcBal < USDC_LOW;
-    if (!sendSol && !sendUsdc) return { status: 200, body: { ok: true, sol: 0, usdc: 0, note: 'Wallet already has enough test funds.' } };
+    const needsUsdc = wantUsdc && usdcBal < USDC_LOW;
+    if (!sendSol && !needsUsdc) return { status: 200, body: { ok: true, sol: 0, usdc: 0, note: 'Wallet already has enough test funds.' } };
     if (!perWallet(to) || !perIp(ip)) return { status: 429, body: { ok: false, error: 'Test funds were already sent recently. Try again in a few hours.' } };
+
+    const src = needsUsdc ? await ata(signer.address) : null;
+    const reserve = src ? await rpc.getTokenAccountBalance(address(src), { commitment: 'confirmed' }).send()
+      .then(r => Number(r.value.amount) / 1e6).catch(() => 0) : 0;
+    const sendUsdc = src !== null && reserve >= DRIP_USDC;
+    const warning = needsUsdc && !sendUsdc ? 'The backup test USDC reserve is unavailable.' : undefined;
+    if (!sendSol && !sendUsdc) return { status: 503, body: { ok: false, error: warning } };
 
     const ixs: Instruction[] = [];
     if (sendSol) {
@@ -67,7 +74,7 @@ export function createDrip({ rpcUrls, key }: { rpcUrls: string[]; key: Uint8Arra
       ixs.push({ programAddress: address(SYSTEM), accounts: [{ address: signer.address, role: AccountRole.WRITABLE_SIGNER, signer } as any, { address: address(to), role: AccountRole.WRITABLE }], data });
     }
     if (sendUsdc) {
-      const dest = await ata(to), src = await ata(signer.address);
+      const dest = await ata(to);
       ixs.push({ programAddress: address(ATA), accounts: [
         { address: signer.address, role: AccountRole.WRITABLE_SIGNER, signer } as any, { address: address(dest), role: AccountRole.WRITABLE },
         { address: address(to), role: AccountRole.READONLY }, { address: address(DEVNET_USDC), role: AccountRole.READONLY },
@@ -85,7 +92,7 @@ export function createDrip({ rpcUrls, key }: { rpcUrls: string[]; key: Uint8Arra
     const tx = await signTransactionMessageWithSigners(msg);
     const sig = getSignatureFromTransaction(tx);
     await rpc.sendTransaction(getBase64EncodedWireTransaction(tx), { encoding: 'base64', preflightCommitment: 'confirmed' }).send();
-    return { status: 200, body: { ok: true, signature: sig, sol: sendSol ? DRIP_SOL : 0, usdc: sendUsdc ? DRIP_USDC : 0 } };
+    return { status: 200, body: { ok: true, signature: sig, sol: sendSol ? DRIP_SOL : 0, usdc: sendUsdc ? DRIP_USDC : 0, warning } };
   };
 }
 

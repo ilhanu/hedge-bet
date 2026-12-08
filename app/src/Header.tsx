@@ -1,12 +1,15 @@
 import { useCallback, useState } from 'react';
-import { Avatar, Icon, StatusDot, useCopy, useDismiss } from './ui';
+import { Avatar, Icon, Spinner, StatusDot, useCopy, useDismiss } from './ui';
 import { countdown, pct, price, short, usd, usdCompact } from './format';
 import { useDayStats, useFeed, useMarketStats, useNextFunding, useTickDirection } from './market';
-import { CLUSTER, EXPLORER_ADDR, PAPER_PERPS } from './config';
+import { EXPLORER_ADDR, PAPER_PERPS } from './config';
 import type { Asset } from './lib/discover';
 import type { Connected } from './wallet';
 
-export function Header({ asset, onAsset, conn, onConnect, onDisconnect, balance }: { asset: Asset; onAsset: (asset: Asset) => void; conn: Connected | null; onConnect: () => void; onDisconnect: () => void; balance: number | null }) {
+export function Header({ asset, onAsset, conn, onConnect, onDisconnect, balance, onFaucet, faucetBusy }: {
+  asset: Asset; onAsset: (asset: Asset) => void; conn: Connected | null; onConnect: () => void; onDisconnect: () => void; balance: number | null;
+  onFaucet: () => void; faucetBusy: boolean;
+}) {
   const f = useFeed();
   const stats = useDayStats();
   const ms = useMarketStats();
@@ -40,8 +43,13 @@ export function Header({ asset, onAsset, conn, onConnect, onDisconnect, balance 
           </span>
         </div>
         <div className="hdr-right">
-          <span className="net-pill" title={CLUSTER === 'devnet' ? 'Hedges settle on Solana devnet; perps are paper-traded' : 'Solana mainnet'}><i aria-hidden="true" />{CLUSTER === 'devnet' ? 'Devnet' : 'Mainnet'}</span>
-          {conn ? <AccountMenu conn={conn} onDisconnect={onDisconnect} balance={balance} /> : (
+          {conn ? <>
+            <div className="wallet-balance">
+              <span>{PAPER_PERPS ? 'Test USDC' : 'Wallet USDC'}</span>
+              <b className="num" aria-label="Wallet balance">{balance === null ? '—' : usd(balance)}</b>
+            </div>
+            <AccountMenu conn={conn} onDisconnect={onDisconnect} onFaucet={onFaucet} faucetBusy={faucetBusy} />
+          </> : (
             <button className="btn btn-primary" onClick={onConnect}><Icon name="wallet" size={16} /> Connect wallet</button>
           )}
         </div>
@@ -50,7 +58,9 @@ export function Header({ asset, onAsset, conn, onConnect, onDisconnect, balance 
   );
 }
 
-function AccountMenu({ conn, onDisconnect, balance }: { conn: Connected; onDisconnect: () => void; balance: number | null }) {
+function AccountMenu({ conn, onDisconnect, onFaucet, faucetBusy }: {
+  conn: Connected; onDisconnect: () => void; onFaucet: () => void; faucetBusy: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const ref = useDismiss<HTMLDivElement>(open, close);
@@ -58,7 +68,7 @@ function AccountMenu({ conn, onDisconnect, balance }: { conn: Connected; onDisco
   const addr = conn.account.address;
   return (
     <div className="acct" ref={ref}>
-      <button className="acct-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button className="acct-btn" aria-label={'Wallet ' + short(addr)} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <Avatar seed={addr} />
         <span className="acct-addr">{short(addr)}</span>
         <Icon name="chevron" size={14} className={open ? 'rot' : ''} />
@@ -69,9 +79,10 @@ function AccountMenu({ conn, onDisconnect, balance }: { conn: Connected; onDisco
             <Avatar seed={addr} size={36} />
             <div>
               <strong>{short(addr)}</strong>
-              <span className="hb-caption"><img src={conn.wallet.icon} alt="" width={12} height={12} /> {conn.wallet.name}{balance != null ? ' · ' + usd(balance) + ' USDC' : ''}</span>
+              <span className="hb-caption"><img src={conn.wallet.icon} alt="" width={12} height={12} /> {conn.wallet.name}</span>
             </div>
           </div>
+          {PAPER_PERPS && <button role="menuitem" disabled={faucetBusy} onClick={onFaucet}>{faucetBusy ? <Spinner /> : <Icon name="drop" />} {faucetBusy ? 'Requesting…' : 'Get free test funds'}</button>}
           <button role="menuitem" onClick={() => copy(addr)}><Icon name={copied ? 'check' : 'copy'} /> {copied ? 'Copied' : 'Copy address'}</button>
           <a role="menuitem" href={EXPLORER_ADDR(addr)} target="_blank" rel="noreferrer" onClick={close}><Icon name="external" /> View on Solscan</a>
           <button role="menuitem" className="is-danger" onClick={() => { close(); onDisconnect(); }}><Icon name="logout" /> Disconnect</button>

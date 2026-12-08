@@ -134,19 +134,24 @@ export interface TestFunds { usdc: number; sol: number; sigs: string[]; problems
  */
 export async function getTestFunds(owner: string, need: { usdc: boolean; sol: boolean }): Promise<TestFunds> {
   const out: TestFunds = { usdc: 0, sol: 0, sigs: [], problems: [] };
-  let faucetFailed = false;
+  let faucetProblem: string | null = null;
   if (need.usdc) {
     try { const sig = await faucet(owner); out.usdc += 1000; if (sig) out.sigs.push(sig); }
-    catch (e) { faucetFailed = true; out.problems.push(String((e as Error).message).replace(/^Faucet failed: /, 'pm-AMM faucet: ')); }
+    catch (e) { faucetProblem = String((e as Error).message).replace(/^Faucet failed: /, 'pm-AMM faucet: '); }
   }
-  if (need.sol || faucetFailed) {
+  if (need.sol || faucetProblem) {
     try {
-      const r = await fetch('/api/drip', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ wallet: owner, usdc: faucetFailed }) });
+      const r = await fetch('/api/drip', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ wallet: owner, usdc: !!faucetProblem }) });
       const j = await r.json().catch(() => ({}));
-      if (r.ok && j.ok) { out.sol += j.sol ?? 0; out.usdc += j.usdc ?? 0; if (j.signature) out.sigs.push(j.signature); }
+      if (r.ok && j.ok) {
+        out.sol += j.sol ?? 0; out.usdc += j.usdc ?? 0;
+        if (j.signature) out.sigs.push(j.signature);
+        if (j.warning) out.problems.push(j.warning);
+      }
       else out.problems.push(j.error ?? 'Test funds unavailable (' + r.status + ').');
     } catch { out.problems.push('Test funds service unreachable.'); }
   }
+  if (faucetProblem && !out.usdc) out.problems.unshift(faucetProblem);
   return out;
 }
 

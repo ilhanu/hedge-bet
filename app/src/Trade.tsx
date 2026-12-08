@@ -32,10 +32,10 @@ export function payChance(m: Market, side: Side, entry: number): number | null {
 }
 const chanceText = (c: number | null) => (c === null ? '—' : c < 0.01 ? '<1%' : c > 0.99 ? '>99%' : Math.round(c * 100) + '%');
 
-export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDone, onError, onConnect, onFaucet, faucetBusy, onPlan }: {
+export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDone, onError, onConnect, onFaucet, faucetBusy, onPlan, inlinePreview }: {
   active: boolean; lotSize: number | null; markets: Market[]; conn: Connected | null; margin: number; usdc: number | null; sol: number | null;
   onDone: (msg: string, sig: string | null, child?: number, market?: string, outcome?: string) => void; onError: (msg: string) => void;
-  onConnect: () => void; onFaucet: () => void; faucetBusy: boolean; onPlan: (p: Executable | null) => void;
+  onConnect: () => void; onFaucet: (requestUsdc: boolean) => void; faucetBusy: boolean; onPlan: (p: Executable | null, stale: boolean) => void; inlinePreview: boolean;
 }) {
   const asset = useAsset();
   const { phx } = useVenue();
@@ -100,7 +100,8 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   // Re-plan on input changes (debounced) and keep following the live book.
   useEffect(() => { if (!active || stage) return; const t = setTimeout(refresh, 120); return () => { clearTimeout(t); ++seq.current; }; }, [key, sizeError, markets, active, limitKey, !!lotSize, !!ref, stage]);
   useEffect(() => { if (!active || stage) return; const t = setInterval(refresh, f.status === 'live' ? 2_500 : 10_000); return () => clearInterval(t); }, [key, f.status, stage, sizeError, markets, active, limitKey]);
-  useEffect(() => { onPlan(plan); }, [plan]);
+  const stale = !!plan && planKey !== key;
+  useEffect(() => { onPlan(plan, stale); }, [plan, stale, onPlan]);
 
   const selected = hedgePct > 0 ? plan?.market?.address ?? chosen : '';
   const choices = useMemo(() => {
@@ -152,7 +153,8 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   if (!conn) cta = { label: 'Connect wallet to trade', disabled: false, action: onConnect };
   else if (stage) cta = { label: STAGES[stage] ?? stage + '…', disabled: true };
   else if (needMargin > 0) cta = { label: PAPER_PERPS ? 'Not enough paper margin' : 'Deposit to Phoenix first', disabled: true };
-  else if ((needSol || needUsdc > 0) && PAPER_PERPS) cta = { label: faucetBusy ? 'Sending test funds…' : needSol ? 'Get free test funds (network fees)' : 'Get free test USDC for the hedge', disabled: faucetBusy, action: onFaucet };
+  else if (PAPER_PERPS && hedged && (usdc === null || sol === null)) cta = { label: 'Checking wallet funds…', disabled: true };
+  else if ((needSol || needUsdc > 0) && PAPER_PERPS) cta = { label: faucetBusy ? 'Requesting test funds…' : 'Get free test funds', disabled: faucetBusy, action: () => onFaucet(needUsdc > 0) };
   else if (needUsdc > 0) cta = { label: 'Not enough USDC for the hedge', disabled: true };
 
   return (
@@ -170,7 +172,8 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
       <SideToggle value={side} onChange={(s: Side) => { if (!stage) { setSide(s); setChosen(''); setTp(''); setSl(''); } }} />
 
       <div className="fld">
-        <div className="fld-head"><label htmlFor={id("size")}>Position size</label>{conn && <a className="hb-caption" href={"#trading-account-" + asset}>{usd(margin)} {PAPER_PERPS ? 'paper margin' : 'margin'}</a>}</div>
+        <div className="fld-head"><label htmlFor={id("size")}>Position size</label>{conn && (PAPER_PERPS ? <span className="hb-caption">{usd(margin)} paper margin</span>
+          : <a className="hb-caption" href={"#trading-account-" + asset}>{usd(margin)} margin</a>)}</div>
         <div className={'money' + (sizeError && sizeUsd ? ' is-bad' : '')}>
           <span aria-hidden="true">$</span>
           <input id={id("size")} inputMode="decimal" autoComplete="off" value={sizeUsd} onChange={(e) => setSizeUsd(e.target.value.replace(/[^0-9.,]/g, ''))} aria-invalid={!!sizeError} aria-describedby={id("size-hint")} />
@@ -179,7 +182,7 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
         <div className="chips" role="group" aria-label="Quick sizes">
           {SIZES.map((s) => <button key={s} type="button" aria-pressed={usdNum === s} onClick={() => setSizeUsd(String(s))}>{usdCompact(s)}</button>)}
           {conn && <button type="button" disabled={!canUseMax} onClick={useMax}
-            title={hedgePct > 0 && usdc === null ? 'Waiting for wallet USDC balance' : currentLimit ? 'Estimated position size limited by ' + LIMIT_LABEL[currentLimit.reason] : 'Calculating available position size'}>Max{canUseMax && currentLimit ? ' ' + usd(currentLimit.usd) : ''}</button>}
+            title={hedgePct > 0 && usdc === null ? 'Waiting for wallet USDC balance' : currentLimit ? 'Estimated max ' + usd(currentLimit.usd) + ' · limited by ' + LIMIT_LABEL[currentLimit.reason] : 'Calculating available position size'}>Max</button>}
         </div>
         <p id={id("size-hint")} className={'fld-hint' + (sizeError && sizeUsd ? ' is-bad' : '')}>{sizeError && sizeUsd ? sizeError : fillText}</p>
       </div>
@@ -199,11 +202,13 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
       </fieldset>
 
       <fieldset className="ticket-fields" disabled={!!stage}>
-      {!sizeError && currentLimit && size > currentLimit.size + 1e-12 && <p className="fld-hint is-bad" role="status">{currentLimit.usd ? 'Estimated max ' + usd(currentLimit.usd) + ' · limited by ' + LIMIT_LABEL[currentLimit.reason] : 'No size available at these settings · limited by ' + LIMIT_LABEL[currentLimit.reason]}.</p>}
+      {!sizeError && currentLimit && !(PAPER_PERPS && needUsdc > 0) && size > currentLimit.size + 1e-12 && <p className="fld-hint is-bad" role="status">{currentLimit.usd ? 'Estimated max ' + usd(currentLimit.usd) + ' · limited by ' + LIMIT_LABEL[currentLimit.reason] : 'No size available at these settings · limited by ' + LIMIT_LABEL[currentLimit.reason]}.</p>}
 
       {hedgePct > 0 && (
         <div className="fld">
-          <div className="fld-head"><span className="fld-label" id={id("mkt-label")}>Hedge market</span></div>
+          <div className="fld-head"><span className="fld-label" id={id("mkt-label")}>Hedge market</span>
+            {!pickOpen && (choices.length > 1 || !selected) && <button type="button" className="hm-more" onClick={() => setPickOpen(true)}>Change market</button>}
+          </div>
           {marketCards.length === 0 && !choices.length ? (
             !plan && !markets.length && <p className="msg"><Icon name="info" size={14} /> Loading hedge markets…</p>
           ) : (
@@ -219,7 +224,6 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
                   </button>
                 );
               })}
-              {!pickOpen && (choices.length > 1 || !selected) && <button type="button" className="hm-more" onClick={() => setPickOpen(true)}>Change market</button>}
               {pickOpen && choices.length > 4 && <button type="button" className="hm-more" onClick={() => setShowAll((v) => !v)}>{showAll ? 'Show fewer' : 'Show all ' + choices.length + ' markets'}</button>}
               {pickOpen && <button type="button" className="hm-more is-muted" onClick={() => { setPickOpen(false); setShowAll(false); }}>Done</button>}
             </div>
@@ -230,12 +234,15 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
       {hedgePct > 0 && chosen && <button type="button" className="hm-more" onClick={() => setChosen('')}>Use suggested market</button>}
       </fieldset>
 
-      <TradePreview plan={plan} stale={!!plan && planKey !== key} />
+      {inlinePreview && <TradePreview plan={plan} stale={stale} />}
 
       {problem && <p className="msg is-warn" role="status"><Icon name="alert" size={14} /> {problem}</p>}
       {plan?.note && hedgePct > 0 && <p className="msg" role="status"><Icon name="info" size={14} /> {plan.note}</p>}
-      {needSol && <p className="msg is-warn"><Icon name="alert" size={14} /> The hedge is a devnet transaction and needs a little devnet SOL for fees. Use “Get free test funds”, <a href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">the Solana faucet</a>, or set protection to Off.</p>}
+      {needSol && inlinePreview && <p className="msg is-warn"><Icon name="alert" size={14} /><span>Hedges need devnet SOL for fees. Use the <a href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">Solana faucet</a> if automatic funding is unavailable.</span></p>}
 
+      <div className="ticket-extras">
+      <details className="adv">
+        <summary>Order options{useTpSl ? ' · TP/SL on' : ''}</summary>
       <fieldset className="ticket-fields" disabled={!!stage}>
       {PAPER_PERPS && (
         <div className="fld">
@@ -252,14 +259,12 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
         </div>
       )}
 
-      <details className="adv">
-        <summary>Advanced</summary>
         <div className="fld-head"><span>Max slippage</span>
           <div className="seg" role="group" aria-label="Max slippage">{[50, 100, 200].map((b) => <button key={b} type="button" aria-pressed={slippage === b} onClick={() => setSlippage(b)}>{b / 100}%</button>)}</div>
         </div>
-      </details>
 
       </fieldset>
+      </details>
 
       <details className="adv details">
       <summary>Order details</summary>
@@ -278,7 +283,8 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
         <div className="sum-total"><dt>Total</dt><dd>{plan ? usd(upfront(plan)) : '—'}</dd></div>
       </dl>
       </details>
-      <p className="fine">Hedges settle at expiry. They do not prevent liquidation.</p>
+      </div>
+      <p className="fine">Hedges pay at expiry and don’t prevent liquidation.</p>
       </div></div>
       <div className="ticket-action">
       <button className={'btn btn-cta' + (side === 'short' ? ' is-short' : ' is-long')} disabled={cta.disabled} onClick={cta.action ?? open}>

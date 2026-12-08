@@ -4,7 +4,7 @@ import { useAsset, useFeed } from './market';
 import { price, usdCompact } from './format';
 import { StatusDot } from './ui';
 
-const ROWS = 9;
+const ROWS = 4;
 
 export function OrderBook() {
   const f = useFeed();
@@ -32,7 +32,7 @@ export function OrderBook() {
       {view.bids.map((r) => (
         <div className="ob-row is-bid" key={'b' + r.price}><i style={{ width: (r.cum / view.max) * 100 + '%' }} /><span>{r.price.toFixed(2)}</span><span>{usdCompact(r.usd)}</span><span>{usdCompact(r.cum)}</span></div>
       ))}
-      <p className="ob-foot">Live Phoenix mainnet book. Your paper fills walk these levels.</p>
+      <p className="ob-foot">Phoenix · Nearest price levels</p>
     </div>
   );
 }
