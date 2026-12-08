@@ -9,7 +9,7 @@ import { hedgeOutcome, sizeFromUsd, upfront, type Side } from './lib/hedge.ts';
 import { checkTriggers, oppositeSize, reducePaper, type PaperAccount } from './lib/paper.ts';
 import { executeOpen, loadPaper, pm } from './chain';
 import { useAsset, useFeed, useMarketStats, useVenue } from './market';
-import { EXPLORER, PAPER_PERPS, SOL_FAUCET_URL } from './config';
+import { EXPLORER, PAPER_PERPS } from './config';
 import { Icon, Spinner } from './ui';
 import { TradePreview } from './TradePreview';
 import type { Asset } from './lib/discover';
@@ -167,7 +167,7 @@ export function Trade({ active, lotSize, markets, conn, paper, margin, usdc, sol
   else if (stage) cta = { label: STAGES[stage] ?? stage + '…', disabled: true };
   else if (needMargin > 0) cta = { label: PAPER_PERPS ? 'Not enough paper margin' : 'Deposit to Phoenix first', disabled: true };
   else if (PAPER_PERPS && hedged && (usdc === null || sol === null)) cta = { label: 'Checking wallet funds…', disabled: true };
-  else if ((needSol || needUsdc > 0) && PAPER_PERPS) cta = { label: faucetBusy ? 'Requesting test funds…' : 'Get free test funds', disabled: faucetBusy, action: () => onFaucet(needUsdc > 0) };
+  else if ((needSol || needUsdc > 0) && PAPER_PERPS) cta = { label: faucetBusy ? 'Requesting test funds…' : 'Get test funds', disabled: faucetBusy, action: () => onFaucet(needUsdc > 0) };
   else if (needUsdc > 0) cta = { label: 'Not enough USDC for the hedge', disabled: true };
 
   return (
@@ -180,7 +180,7 @@ export function Trade({ active, lotSize, markets, conn, paper, margin, usdc, sol
         const body = e.currentTarget.parentElement!;
         e.currentTarget.style.minHeight = body.scrollTop + body.clientHeight - parseFloat(getComputedStyle(body).paddingBlockStart) - parseFloat(getComputedStyle(body).paddingBlockEnd) + 'px';
       }} onBlur={e => { if (e.target.matches('input[type="range"]')) e.currentTarget.style.minHeight = ''; }}>
-      <div className="ticket-pair"><img src={asset === "BTC" ? "/btc.svg" : "/sol.svg"} alt="" width="18" height="18" /> {asset}/USD</div>
+      <div className="ticket-pair"><img src={asset === "BTC" ? "/btc.svg" : "/sol.svg"} alt="" width="18" height="18" /> {asset}/USD <span className="mode-label">{PAPER_PERPS ? 'Paper perp' : 'Perp'}</span></div>
       <fieldset className="ticket-fields" disabled={!!stage}>
       <SideToggle value={side} onChange={(s: Side) => { if (!stage) { setSide(s); setChosen(''); setTp(''); setSl(''); } }} />
 
@@ -251,7 +251,6 @@ export function Trade({ active, lotSize, markets, conn, paper, margin, usdc, sol
 
       {problem && <p className="msg is-warn" role="status"><Icon name="alert" size={14} /> {problem}</p>}
       {plan?.note && hedgePct > 0 && <p className="msg" role="status"><Icon name="info" size={14} /> {plan.note}</p>}
-      {needSol && inlinePreview && <p className="msg is-warn"><Icon name="alert" size={14} /><span>Hedges need devnet SOL for fees. Use the <a href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">Solana faucet</a> if automatic funding is unavailable.</span></p>}
 
       <div className="ticket-extras">
       <details className="adv">
@@ -300,10 +299,9 @@ export function Trade({ active, lotSize, markets, conn, paper, margin, usdc, sol
       </dl>
       </details>
       </div>
-      <p className="fine">Hedges pay at expiry and don’t prevent liquidation.</p>
       </div></div>
       <div className="ticket-action">
-      <button className={'btn btn-cta' + (side === 'short' ? ' is-short' : ' is-long')} disabled={cta.disabled} onClick={cta.action ?? open}>
+      <button className={'btn btn-cta ' + (cta.action ? 'btn-primary' : side === 'short' ? 'is-short' : 'is-long')} disabled={cta.disabled} onClick={cta.action ?? open}>
         {(stage || faucetBusy) && <Spinner />} {cta.label}{!cta.action && !stage && plan && !cta.disabled ? ' · ' + usd(reduceOnly ? plan.reduction!.size * plan.reduction!.price : plan.perp.notional, 0) : ''}
       </button>
       {pendingSig && <p className="msg" role="status"><Spinner /> Sent, waiting for confirmation. <a href={EXPLORER(pendingSig)} target="_blank" rel="noreferrer">View transaction</a></p>}

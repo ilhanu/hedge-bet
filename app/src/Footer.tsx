@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Icon, StatusDot } from './ui';
 import { useFeed } from './market';
-import { BUILD, CLUSTER, FAUCET_URL, PHOENIX_URL, PM_AMM_URL, SOL_FAUCET_URL } from './config';
+import { BUILD, CLUSTER } from './config';
 
 export type Theme = 'night' | 'day';
 export function useTheme(): [Theme, () => void] {
@@ -24,11 +24,7 @@ export function Footer({ rpcOk, onGuide, theme, toggleTheme }: {
           <span title={'Solana ' + CLUSTER + ' RPC'}><StatusDot status={rpcOk === null ? 'connecting' : rpcOk ? 'live' : 'offline'} label={'Solana ' + CLUSTER + (rpcOk === false ? ' degraded' : '')} /></span>
         </div>
         <nav className="sbar-links" aria-label="Links">
-          <button className="guide-link" onClick={onGuide}>Quick start</button>
-          <a href={PHOENIX_URL} target="_blank" rel="noreferrer">Phoenix</a>
-          <a href={PM_AMM_URL} target="_blank" rel="noreferrer">pm-AMM</a>
-          {CLUSTER === 'devnet' && <a href={FAUCET_URL} target="_blank" rel="noreferrer">Test USDC faucet</a>}
-          {CLUSTER === 'devnet' && <a href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">SOL faucet</a>}
+          <button className="btn btn-sm btn-ghost" onClick={onGuide}>What’s built</button>
         </nav>
         <div className="sbar-end">
           <span className="hide-sm">{CLUSTER === 'devnet' ? 'Devnet demo · no real funds' : 'Not investment advice'} · {BUILD}</span>

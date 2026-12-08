@@ -106,7 +106,7 @@ at the live price.
 ## User flow
 
 1. Connect any Wallet Standard wallet (Phantom, Solflare, Backpack, …). The last wallet reconnects silently on reload.
-   The test USDC balance sits next to the wallet. On devnet, **Get free test funds** requests mUSDC from the pm-AMM
+   The test USDC balance sits next to the wallet. On devnet, **Get test funds** requests mUSDC from the pm-AMM
    faucet and 0.05 devnet SOL from `/api/drip` if needed. When pm-AMM is unavailable, the drip can send 25 mUSDC
    from its reserve. The drip requires a funded, devnet-only `HB_DRIP_KEY` on the deployment. If SOL funding
    fails, use the Solana faucet in the footer. Circle test USDC is not the hedge collateral mint.
@@ -120,7 +120,8 @@ at the live price.
 5. **Close perp** leaves the hedge in your wallet. **Close + sell hedge** is available for a tradable
    hedge: on devnet it records the paper exit first, then asks your wallet to approve the hedge sale.
    Cancelling the sale does not reopen the paper perp. On mainnet the combined action is atomic.
-   Use **Hedge tokens** to sell a retained hedge or claim after settlement. **Quick start** replays onboarding.
+   Use **Hedge tokens** to sell a retained hedge or claim after settlement. **What’s built** explains the venues,
+   how to fund hedges, and what protection can and can’t do.
    Hedge P&L estimates the net sale or resolved payout minus the recorded purchase cost. Missing or ambiguous cost
    basis (for example, imported tokens) is shown as unknown rather than assuming zero.
 

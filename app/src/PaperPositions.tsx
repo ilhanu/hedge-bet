@@ -111,12 +111,14 @@ export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fu
             <span role="cell" data-label="Size">{usd(p.size * p.entry)}<small>margin {usd(p.margin)}</small></span>
             <span role="cell" data-label="Entry · Mark">{price(p.entry)}<small>{price(mark)}</small></span>
             <span role="cell" data-label="Liq. price" className="is-liq">{price(effectiveLiquidation(p))}</span>
-            <span role="cell" data-label="Perp P&L" className={pnl >= 0 ? 'is-up' : 'is-down'}>{mark ? signedUsd(pnl) : "—"}<small>{mark ? (pnl > 0 ? "Profit " : pnl < 0 ? "Loss " : "Flat ") + pct(pnl / p.margin, 1) : "Waiting for mark"}{p.funding ? ' · funding ' + signedUsd(-p.funding) : ''}{fundNext !== null ? ' · next ' + signedUsd(-fundNext, 3) : ''}</small></span>
+            <span role="cell" data-label="Perp P&L" className={pnl > 0 ? 'pnl-gain' : pnl < 0 ? 'pnl-loss' : undefined}
+              title={mark ? 'Includes funding ' + signedUsd(-(p.funding ?? 0)) + (fundNext !== null ? ' · next estimated ' + signedUsd(-fundNext, 3) : '') : 'Waiting for mark'}>
+              {mark ? signedUsd(pnl) : '—'}{mark > 0 && <small>{pct(pnl / p.margin, 1)}</small>}
+            </span>
             <span role="cell" data-label="Hedge">{p.hedge ? <>{usd(p.hedge.tokens)} if {strike ? paysLabel(p.side, strike, asset) : p.hedge.outcome.toUpperCase()}<small>{m ? (m.resolved ? 'resolved' : until(m.endTs)) : ''}{value !== null ? ' · worth ' + usd(value) : ''}</small></> : <span className="hb-caption">None</span>}</span>
             <span role="cell" className="r close-actions">
               <button className="btn btn-sm" disabled={!!busy} onClick={() => close(p)}>{busy === p.id ? <><Spinner /> Quoting exit…</> : 'Close perp'}</button>
               {m && value !== null && value > 0 && <button className="btn btn-sm btn-ghost" disabled={!!busy} title="Closes the paper perp first, then asks your wallet to approve the hedge sale." onClick={() => close(p, m)}>Close + sell hedge</button>}
-              {p.hedge && value === null && <small>Hedge stays in wallet</small>}
             </span>
           </div>
         );

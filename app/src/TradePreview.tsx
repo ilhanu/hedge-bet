@@ -78,9 +78,9 @@ export function TradePreview({ plan, stale }: { plan: Executable | null; stale: 
   return (
     <div className={'pv' + (stale ? ' is-stale' : '')} aria-live="polite" aria-busy={stale}>
       <div className="kpis">
-        <Kpi label="Upfront total" value={usd(total)} sub={usd(perp.margin) + ' margin' + (hedge ? ' + ' + usd(hedge.premium) + ' premium' : '') + ' + ' + usd(perp.fee) + ' entry fee'} />
+        <Kpi label="Upfront total" value={usd(total)} />
         <Kpi label="Liquidation" value={price(perp.liquidation)} sub={pct(liqAway, 1) + ' from entry'} tone="liq" />
-        <Kpi label="Hedge payout" value={hedge ? usd(hedge.minTokens) : 'Off'} sub={hedge ? 'if ' + asset + ' ' + (long ? '<' : '>') + ' ' + price(hedge.strike) + ' at expiry' : 'perp only'} tone={hedge ? 'hedge' : undefined} />
+        <Kpi label="Hedge payout" value={hedge ? usd(hedge.minTokens) : 'Off'} sub={hedge ? 'if ' + asset + ' ' + (long ? '<' : '>') + ' ' + price(hedge.strike) + ' at expiry' : undefined} tone={hedge ? 'hedge' : undefined} />
       </div>
       <details className="adv"><summary>Compare expiry scenarios</summary>
       <table className="scn">

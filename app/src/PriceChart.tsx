@@ -156,7 +156,6 @@ export function PriceChart({ candles, timeframe, onTimeframe, last, overlays, lo
           </svg>
         )}
       </div>
-      <p className="pc-note hb-caption">Phoenix {symbol}/USD mark price, {timeframe} candles, streamed live.{overlays.strike ? ' Shaded: where your hedge pays at expiry.' : ''}</p>
     </div>
   );
 }

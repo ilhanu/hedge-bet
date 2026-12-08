@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
-import { Avatar, Icon, Spinner, StatusDot, useCopy, useDismiss } from './ui';
-import { countdown, pct, price, short, usd, usdCompact } from './format';
+import { Avatar, Icon, Spinner, useCopy, useDismiss } from './ui';
+import { countdown, pct, price, short, usd } from './format';
 import { useDayStats, useFeed, useMarketStats, useNextFunding, useTickDirection } from './market';
 import { EXPLORER_ADDR, PAPER_PERPS } from './config';
 import type { Asset } from './lib/discover';
@@ -18,7 +18,6 @@ export function Header({ asset, onAsset, conn, onConnect, onDisconnect, balance,
   const dir = useTickDirection(last);
   const ref24 = ms?.prevDayMark || stats?.open;
   const change = ref24 && last ? (last - ref24) / ref24 : null;
-  const spread = f.book ? (f.book.asks[0]?.price ?? 0) - (f.book.bids[0]?.price ?? 0) : null;
   return (
     <header className="hdr">
       <div className="hdr-in">
@@ -37,9 +36,6 @@ export function Header({ asset, onAsset, conn, onConnect, onDisconnect, balance,
             <span><small>24h</small><b className={change == null ? '' : change >= 0 ? 'is-up' : 'is-down'}>{change == null ? '—' : pct(change)}</b></span>
             <span className="hide-sm"><small>24h range</small><b>{stats ? price(stats.low) + ' – ' + price(stats.high) : '—'}</b></span>
             <span className="hide-sm" title="Phoenix mainnet funding, settled hourly. Positive: longs pay shorts."><small>Funding · {countdown(nextFunding)}</small><b>{ms ? pct(ms.fundingPerHour, 4) : '—'}</b></span>
-            <span className="hide-md"><small>Open interest</small><b>{ms ? usdCompact(ms.openInterest * (last || ms.mark)) : '—'}</b></span>
-            <span className="hide-md"><small>Spread</small><b>{spread == null ? '—' : usd(spread, 2)}</b></span>
-            <span className="hide-sm"><small>Feed</small><StatusDot status={f.status} /></span>
           </span>
         </div>
         <div className="hdr-right">
@@ -82,7 +78,7 @@ function AccountMenu({ conn, onDisconnect, onFaucet, faucetBusy }: {
               <span className="hb-caption"><img src={conn.wallet.icon} alt="" width={12} height={12} /> {conn.wallet.name}</span>
             </div>
           </div>
-          {PAPER_PERPS && <button role="menuitem" disabled={faucetBusy} onClick={onFaucet}>{faucetBusy ? <Spinner /> : <Icon name="drop" />} {faucetBusy ? 'Requesting…' : 'Get free test funds'}</button>}
+          {PAPER_PERPS && <button role="menuitem" disabled={faucetBusy} onClick={onFaucet}>{faucetBusy ? <Spinner /> : <Icon name="drop" />} {faucetBusy ? 'Requesting…' : 'Get test funds'}</button>}
           <button role="menuitem" onClick={() => copy(addr)}><Icon name={copied ? 'check' : 'copy'} /> {copied ? 'Copied' : 'Copy address'}</button>
           <a role="menuitem" href={EXPLORER_ADDR(addr)} target="_blank" rel="noreferrer" onClick={close}><Icon name="external" /> View on Solscan</a>
           <button role="menuitem" className="is-danger" onClick={() => { close(); onDisconnect(); }}><Icon name="logout" /> Disconnect</button>

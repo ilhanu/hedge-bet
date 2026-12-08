@@ -128,7 +128,7 @@ export function Holdings({ conn, markets, balances, paper, onDone, onError }: {
           <div className="prow" role="row" key={h.market.address + h.outcome}>
             <span data-label="Market"><b className="out-tag">{h.outcome.toUpperCase()}</b> {h.market.name}</span>
             <span data-label="Payout if it wins">{usd(h.amount / 1e6)}</span>
-            <span data-label="Est. hedge P&L" className={pnl === null ? '' : pnl >= 0 ? 'is-up' : 'is-down'}
+            <span data-label="Est. hedge P&L" className={pnl === null || !pnl ? undefined : pnl > 0 ? 'pnl-gain' : 'pnl-loss'}
               title="Estimated net sell quote or resolved payout minus the recorded hedge premium. Excludes SOL network fees.">
               {pnl !== null ? signedUsd(pnl) : '—'}<small>{basis === null ? 'Cost basis unknown' : value === null ? 'No current value' : 'Cost ' + usd(basis)}</small>
             </span>

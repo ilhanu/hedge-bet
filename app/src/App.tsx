@@ -28,11 +28,10 @@ type Balances = Record<string, { yes: number; no: number }>;
 
 export function App() {
   const [wallets, setWallets] = useState<Wallet[]>([]);
-  const [guide, setGuide] = useState(() => localStorage.getItem("hb.guide.v1") !== "seen");
+  const [guide, setGuide] = useState(false);
   const [modal, setModal] = useState(false);
   const [conn, setConn] = useState<Connected | null>(null);
   const [restoring, setRestoring] = useState(() => !!lastWalletName());
-  const [notice, setNotice] = useState(() => localStorage.getItem('hb.notice') !== 'off');
   const [asset, setAsset] = useState<Asset>('SOL');
   const [btcVisited, visitBtc] = useState(false);
   const [theme, toggleTheme] = useTheme();
@@ -70,23 +69,23 @@ export function App() {
     setAsset(value);
   };
   const shared = {
-    conn, restoring, notice, theme, toggleTheme, onAsset: changeAsset, onConnect: () => setModal(true), onDisconnect: leave,
-    onGuide: () => setGuide(true), onDismissNotice: () => { setNotice(false); localStorage.setItem('hb.notice', 'off'); },
+    conn, restoring, theme, toggleTheme, onAsset: changeAsset, onConnect: () => setModal(true), onDisconnect: leave,
+    onGuide: () => setGuide(true),
   };
   const needsBitcoinMonitor = PAPER_PERPS && conn && openPositions(loadPaper(conn.account.address, 'BTC')).length > 0;
   return <>
     <AssetContext.Provider value="SOL"><Terminal {...shared} asset="SOL" active={asset === 'SOL'} /></AssetContext.Provider>
     {PAPER_PERPS && (needsBitcoinMonitor || btcVisited) && <AssetContext.Provider value="BTC"><Terminal {...shared} asset="BTC" active={asset === 'BTC'} /></AssetContext.Provider>}
-    {guide && <Explain onDismiss={() => { setGuide(false); localStorage.setItem('hb.guide.v1', 'seen'); }} />}
+    {guide && <Explain onDismiss={() => setGuide(false)} />}
     <WalletModal open={modal} wallets={wallets} onClose={() => setModal(false)} onPick={pick} />
     <Toaster />
   </>;
 }
 
-function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, onAsset, onConnect, onDisconnect, onGuide, onDismissNotice }: {
-  asset: Asset; active: boolean; conn: Connected | null; restoring: boolean; notice: boolean;
+function Terminal({ asset, active, conn, restoring, theme, toggleTheme, onAsset, onConnect, onDisconnect, onGuide }: {
+  asset: Asset; active: boolean; conn: Connected | null; restoring: boolean;
   theme: Theme; toggleTheme: () => void;
-  onAsset: (asset: Asset) => void; onConnect: () => void; onDisconnect: () => void; onGuide: () => void; onDismissNotice: () => void;
+  onAsset: (asset: Asset) => void; onConnect: () => void; onDisconnect: () => void; onGuide: () => void;
 }) {
   const { feed, phx, trading } = useVenue();
   useFeedLifecycle();
@@ -120,6 +119,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
   const [takerFee, setTakerFee] = useState<number | null>(null);
   const [feedDown, setFeedDown] = useState(false);
   const [faucetBusy, setFaucetBusy] = useState(false);
+  const [fundingWarning, setFundingWarning] = useState('');
   const [amount, setAmount] = useState('50');
   const [busy, setBusy] = useState(false);
   const owner = conn?.account.address;
@@ -133,7 +133,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
     lastOwner.current = owner;
     ++accountRead.current;
     seenAtStart.current = owner ? Number(localStorage.getItem(seenKey) || 0) : 0;
-    setUsdc(null); setSol(null); setBalances({}); setTrader(null);
+    setUsdc(null); setSol(null); setBalances({}); setTrader(null); setFundingWarning('');
     setPaper(owner && PAPER_PERPS ? loadPaper(owner, asset) : null);
   }, [owner, asset, seenKey]);
 
@@ -152,7 +152,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
     window.addEventListener('resize', resize);
     resize();
     return () => { observer.disconnect(); window.removeEventListener('resize', resize); };
-  }, [notice, feedDown, active]);
+  }, [feedDown, active]);
 
   // Markets: the discovery scan is heavy, refresh every minute.
   const held = useCallback(() => {
@@ -263,18 +263,21 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
   async function getTestUsdc(requestUsdc = false) {
     if (!owner || faucetBusy) return;
     setFaucetBusy(true);
+    setFundingWarning('');
     try {
       const needSol = (sol ?? 0) < 0.02;
       const r = await getTestFunds(owner, { usdc: requestUsdc || (usdc ?? 0) < 50, sol: needSol });
       const got = [r.usdc ? usd(r.usdc, 0) + ' test USDC' : '', r.sol ? r.sol + ' devnet SOL' : ''].filter(Boolean).join(' + ');
-      const solFallback = needSol && (sol ?? 0) < 0.006 && !r.sol && r.problems.length > 0;
+      const missingSol = needSol && (sol ?? 0) < 0.006 && !r.sol && r.problems.length > 0;
+      const missingUsdc = !r.usdc && r.problems.some(p => p.startsWith('pm-AMM'));
+      const warning = missingUsdc ? (missingSol ? 'Test USDC and automatic SOL funding unavailable.' : 'Test USDC faucet unavailable.')
+        : missingSol ? 'Automatic SOL funding unavailable.' : '';
+      if (lastOwner.current !== owner) return;
+      setFundingWarning(warning);
       if (got || r.problems.length) toast({
-        tone: got ? 'success' : 'error', title: got ? 'Sent ' + got : 'Could not get test funds',
-        body: solFallback ? (!r.usdc && r.problems[0]?.startsWith('pm-AMM') ? r.problems[0] + ' ' : '') +
-          'Automatic funding for fees is unavailable. You can get devnet SOL from the Solana faucet or turn cover Off to paper-trade.'
-          : r.problems.join(' ') || 'Balances update in a few seconds.',
-        href: solFallback ? SOL_FAUCET_URL : r.sigs[0] ? EXPLORER(r.sigs[0]) : undefined,
-        hrefLabel: solFallback ? 'Open Solana faucet' : undefined,
+        tone: got ? 'success' : 'error', title: got ? 'Sent ' + got : 'Test funding unavailable',
+        body: warning || (got ? undefined : 'Try again later.'),
+        href: r.sigs[0] ? EXPLORER(r.sigs[0]) : undefined,
       });
       else toast({ tone: 'info', title: 'No test funds sent', body: 'Check your wallet balance or try a smaller hedge.' });
       setTimeout(refreshAccount, 2500); setTimeout(refreshAccount, 8000);
@@ -309,17 +312,10 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
       <a className="skip" href={"#ticket-" + asset}>Skip to order ticket</a>
       <Header asset={asset} onAsset={onAsset} conn={conn} onConnect={onConnect} onDisconnect={onDisconnect} balance={usdc}
         onFaucet={() => getTestUsdc(true)} faucetBusy={faucetBusy} />
-      {PAPER_PERPS && notice && (
-        <div className="banner" role="note">
-          <Icon name="info" size={16} />
-          <span><strong>Paper perps, on-chain hedges.</strong> Hedges use free test USDC on Solana devnet. No real funds.</span>
-          <button className="ui-iconbtn" aria-label="Dismiss" onClick={onDismissNotice}><Icon name="x" size={14} /></button>
-        </div>
-      )}
       {feedDown && (
         <div className="banner is-warn" role="alert">
           <Icon name="alert" size={16} />
-          <span><strong>Live Phoenix prices interrupted.</strong> Reconnecting… Quotes fall back to the last REST snapshot; liquidations and TP/SL catch up once prices return.</span>
+          <span><strong>Live prices interrupted.</strong> Reconnecting…</span>
         </div>
       )}
       <main className="main" ref={mainRef}>
@@ -331,6 +327,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
                 <button role="tab" aria-selected={chartTab === 'payoff'} onClick={() => setChartTab('payoff')}>Payoff at expiry</button>
                 <button role="tab" className="tab-only-narrow" aria-selected={chartTab === 'book'} onClick={() => setChartTab('book')}>Order book</button>
               </div>
+              <span className="ob-title">Order book</span>
             </div>
             <div className="chart-split">
               <div className="chart-view" data-tab={chartTab}>
@@ -347,13 +344,13 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
 
           {needsSetup && (
             <section className="card test-funds" aria-label="Test funds">
-              <p className="fine">
-                {lowUsdc && lowSol ? 'Hedges need test USDC (mUSDC) and devnet SOL. ' : lowUsdc ? 'Hedges use free test USDC (mUSDC). ' : 'Hedges need devnet SOL for fees. '}
-                {lowSol && <a href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">SOL faucet</a>}
-              </p>
-              <button className="btn btn-sm btn-primary acct-faucet" onClick={() => getTestUsdc()} disabled={faucetBusy}>
-                {faucetBusy ? <Spinner /> : <Icon name="drop" size={14} />} {faucetBusy ? 'Requesting…' : 'Get free test funds'}
-              </button>
+              <div><strong>Fund your hedge</strong>{fundingWarning && <p className="fine" role="status">{fundingWarning}</p>}</div>
+              <div className="fund-actions">
+                {lowSol && <a className="btn btn-sm btn-ghost" href={SOL_FAUCET_URL} target="_blank" rel="noreferrer">SOL faucet</a>}
+                <button className="btn btn-sm btn-primary acct-faucet" onClick={() => getTestUsdc()} disabled={faucetBusy}>
+                  {faucetBusy ? <Spinner /> : <Icon name="drop" size={14} />} {faucetBusy ? 'Requesting…' : 'Get test funds'}
+                </button>
+              </div>
             </section>
           )}
 
