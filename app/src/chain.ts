@@ -1,11 +1,11 @@
 // Venue clients + the one send path every action uses: build -> simulate -> sign -> send -> confirm.
-import * as web3 from '@solana/web3.js';
-import * as spl from '@solana/spl-token';
-import * as sdk from '@pm-amm/sdk';
-import { compileTransaction, getBase64EncodedWireTransaction, getTransactionEncoder, type Instruction } from '@solana/kit';
-import { createPhoenix } from './lib/phoenix.ts';
+import { Connection, PublicKey } from '@solana/web3.js';
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from '@solana/spl-token';
+import { PmAmmClient, decodeName } from '@pm-amm/sdk';
+import type { Instruction } from '@solana/kit';
+import type { Phoenix } from './lib/phoenix.ts';
+import { paperBook, paperMarket } from './lib/phoenix-reads';
 import { createPmAmm } from './lib/pmamm.ts';
-import { buildMessage, computeBudget, MAX_TX_BYTES } from './lib/tx.ts';
 import { openInstructions, type Executable } from './lib/plan.ts';
 import { discoverMarkets, parseTerms, type Market, type Asset } from './lib/discover.ts';
 import { createFallbackFetch, createFallbackRpc } from './lib/rpc.ts';
@@ -18,17 +18,24 @@ import { signTransaction, type Connected } from './wallet';
 export const SWAP_CU = 1_400_000;
 
 export const rpc = createFallbackRpc(RPC_URLS);
-export const connection = new web3.Connection(RPC_URLS[0], { commitment: 'confirmed', fetch: createFallbackFetch(RPC_URLS) as any });
+export const connection = new Connection(RPC_URLS[0], { commitment: 'confirmed', fetch: createFallbackFetch(RPC_URLS) as any });
 function marketVenue(symbol: Asset) {
   const feed = createFeed({ symbol });
-  const venue = createPhoenix({ rpcUrl: PHOENIX_RPC_URL, symbol });
-  return { feed, phx: { ...venue, book: async () => feed.freshBook() ?? venue.book() } };
+  let sdk: Promise<Phoenix> | undefined;
+  const trading = () => sdk ??= import('./lib/phoenix').then(({ createPhoenix }) =>
+    createPhoenix({ rpcUrl: PHOENIX_RPC_URL, symbol })).catch(e => { sdk = undefined; throw e; });
+  const phx = {
+    market: async () => PAPER_PERPS ? paperMarket(symbol) : (await trading()).market(),
+    book: async () => feed.freshBook() ?? (PAPER_PERPS ? paperBook(symbol) : (await trading()).book()),
+  };
+  return { feed, phx, trading };
 }
 const solVenue = marketVenue('SOL');
 let btcVenue: ReturnType<typeof marketVenue> | undefined;
 export const venueFor = (asset: Asset) => asset === 'SOL' ? solVenue : (btcVenue ??= marketVenue('BTC'));
-export const { phx } = solVenue;
-export const pm = createPmAmm({ sdk, web3, spl, connection, collateralMint: COLLATERAL_MINT });
+export const { phx, trading } = solVenue;
+export const pm = createPmAmm({ sdk: { PmAmmClient, decodeName }, web3: { PublicKey },
+  spl: { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID }, connection, collateralMint: COLLATERAL_MINT });
 
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 
@@ -82,6 +89,7 @@ export class TxError extends Error {
 
 /** Simulate, sign with the wallet, send, wait for confirmation. Returns the signature. */
 export async function sendIxs(c: Connected, ixs: Instruction[], units = 1_200_000, onStage?: (s: string, sig?: string) => void): Promise<string> {
+  const { buildMessage, computeBudget, MAX_TX_BYTES, compileTransaction, getBase64EncodedWireTransaction, getTransactionEncoder } = await import('./wire');
   const owner = c.account.address;
   const { value: bh } = await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
   const tx = compileTransaction(buildMessage(owner, bh, [...computeBudget(units, PRIORITY_MICROLAMPORTS), ...ixs]));
@@ -108,12 +116,13 @@ export async function sendIxs(c: Connected, ixs: Instruction[], units = 1_200_00
 
 /** Phoenix onboarding: the wallet signs, Phoenix co-signs as onboarder and submits. */
 export async function activatePhoenix(c: Connected): Promise<string> {
+  const { buildMessage, compileTransaction, getTransactionEncoder } = await import('./wire');
   const owner = c.account.address;
-  const { ixs } = await phx.buildOnboarding(owner);
+  const { ixs } = await (await trading()).buildOnboarding(owner);
   const { value: bh } = await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
   const tx = compileTransaction(buildMessage(owner, bh, ixs));
   const signed = await signTransaction(c, new Uint8Array(getTransactionEncoder().encode(tx)));
-  const r: any = await phx.sendOnboarding(owner, b64(signed));
+  const r: any = await (await trading()).sendOnboarding(owner, b64(signed));
   return r.signature;
 }
 
@@ -162,7 +171,7 @@ export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: 
   const owner = c.account.address;
   if (!PAPER_PERPS) {
     if (asset !== "SOL") throw new Error("BTC is only enabled in the devnet demo.");
-    const { ixs, child } = await openInstructions(phx, pm, owner, plan);
+    const { ixs, child } = await openInstructions(await trading(), pm, owner, plan);
     return { sig: await sendIxs(c, ixs, 1_200_000, onStage), child };
   }
   const before = loadPaper(owner, asset);

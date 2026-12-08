@@ -65,7 +65,7 @@ export function eligible(markets: Market[], side: Side, entry: number, now = Dat
 const marginFor = (notional: number, leverage: number) => Math.ceil((notional / leverage) * 100) / 100;
 const quoteBudget = (m: Market) => Math.min(MAX_PREMIUM, Math.floor(m.poolUsd * 1e6));
 
-export async function makePlan(phx: Phoenix, pm: PmAmm, markets: Market[], input: Inputs, chosen?: string): Promise<Executable> {
+export async function makePlan(phx: Pick<Phoenix, 'market' | 'book'>, pm: PmAmm, markets: Market[], input: Inputs, chosen?: string): Promise<Executable> {
   const [mk, book] = await Promise.all([phx.market(), phx.book()]);
   return planFromBook(mk, book, pm, markets, input, chosen);
 }

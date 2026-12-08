@@ -11,6 +11,10 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
+  const requestedScripts = new Set();
+  page.on('request', request => {
+    if (request.resourceType() === 'script') requestedScripts.add(new URL(request.url()).pathname);
+  });
   let sendAttempts = 0;
   await page.route(/\/api\/rpc$|^https:\/\/api\.devnet\.solana\.com\/?$/, route => {
     if (route.request().postData()?.includes('"sendTransaction"')) {
@@ -90,6 +94,8 @@ try {
   await page.getByRole('img', { name: /BTC price chart/ }).waitFor({ timeout: 30_000 });
   await page.locator('.ticket-pair').filter({ hasText: 'BTC/USD' }).waitFor();
   assert.equal(await size.inputValue(), '100');
+  assert.ok(![...requestedScripts].some(path => /\/assets\/(phoenix|wire)-.*\.js$/.test(path)),
+    'Browsing and quoting in the devnet build must not fetch the execution chunks');
   const hedge = ticket.getByRole('radio', { name: /^BTC </ });
   try { await hedge.first().waitFor({ timeout: 45_000 }); }
   catch (e) { console.error(await ticket.innerText()); throw e; }

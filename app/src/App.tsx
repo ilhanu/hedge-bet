@@ -87,7 +87,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
   theme: Theme; toggleTheme: () => void;
   onAsset: (asset: Asset) => void; onConnect: () => void; onDisconnect: () => void; onGuide: () => void; onDismissNotice: () => void;
 }) {
-  const { feed, phx } = useVenue();
+  const { feed, phx, trading } = useVenue();
   useFeedLifecycle();
   const f = useFeed();
   const mark = f.mark || f.mid;
@@ -171,7 +171,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
     else console.warn('hedge token balances unavailable', b.reason);
     setRpcOk(u.status === 'fulfilled' && u.value !== null);
     if (!PAPER_PERPS) {
-      try { const t = await phx.trader(owner); if (request === accountRead.current) setTrader(t); }
+      try { const t = await (await trading()).trader(owner); if (request === accountRead.current) setTrader(t); }
       catch { if (request === accountRead.current) setRpcOk(false); }
     }
   }, [owner, markets]);
@@ -185,7 +185,15 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
     if (s !== a) { savePaper(owner, s, asset); setPaper(s); }
   }, [stats?.at, owner]);
 
-  useEffect(() => { phx.market().then((m) => { setTakerFee(m.takerFee); setLotSize(m.lotSize); }).catch(() => {}); }, []);
+  useEffect(() => {
+    let alive = true;
+    const load = () => phx.market().then(m => {
+      if (alive) { setTakerFee(m.takerFee); setLotSize(m.lotSize); }
+    }).catch(() => {});
+    load();
+    const t = setInterval(load, 60_000);
+    return () => { alive = false; clearInterval(t); };
+  }, [phx]);
 
   // Paper liquidations and TP/SL follow the live mark, like Phoenix's keepers would.
   useEffect(() => {
@@ -262,7 +270,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
       const n = Number(amount);
       if (kind !== 'activate' && !(n > 0)) throw new Error('Enter an amount.');
       const sig = kind === 'activate' ? await activatePhoenix(conn)
-        : await sendIxs(conn, kind === 'deposit' ? await phx.buildDeposit(conn.account.address, n) : await phx.buildWithdraw(conn.account.address, n), 400_000);
+        : await sendIxs(conn, kind === 'deposit' ? await (await trading()).buildDeposit(conn.account.address, n) : await (await trading()).buildWithdraw(conn.account.address, n), 400_000);
       done(kind === 'activate' ? 'Phoenix account activated' : (kind === 'deposit' ? 'Deposited ' : 'Withdrew ') + usd(n), sig);
     } catch (e) { fail((e as Error).message); } finally { setBusy(false); }
   }

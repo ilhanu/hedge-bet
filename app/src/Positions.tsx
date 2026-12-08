@@ -5,7 +5,7 @@ import { usd, signedUsd, price, dateTime } from './format';
 import { walkBook } from './lib/hedge.ts';
 import type { Market } from './lib/plan.ts';
 import type { Child } from './lib/phoenix.ts';
-import { phx, pm, sendIxs, SWAP_CU } from './chain';
+import { phx, trading, pm, sendIxs, SWAP_CU } from './chain';
 import { Empty } from './PaperPositions';
 import { Spinner } from './ui';
 import type { Connected } from './wallet';
@@ -51,7 +51,7 @@ export function PhoenixOpen({ conn, children, markets, balances, mark, onDone, o
     const mk = await phx.market();
     const exit = walkBook(await phx.book(), side === 'long' ? 'short' : 'long', size, mk.takerFee, SLIPPAGE_BPS);
     if (!exit) throw new Error('Not enough Phoenix liquidity to close right now.');
-    const ixs = await phx.buildClose({ owner, child: c.index, positionSide: side, size, priceLimit: exit.priceLimit });
+    const ixs = await (await trading()).buildClose({ owner, child: c.index, positionSide: side, size, priceLimit: exit.priceLimit });
     const link = links[c.index];
     const m = link && markets.find((x) => x.address === link.market);
     const held = m ? balances[m.address]?.[link.outcome] ?? 0 : 0;

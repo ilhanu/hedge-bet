@@ -46,7 +46,8 @@ try {
       const total = ticket.locator('.kpi').filter({ hasText: 'Upfront total' }).locator('.kpi-v');
       const protection = ticket.locator('.kpi').filter({ hasText: 'Hedge payout' }).locator('.kpi-s');
       await ticket.getByRole('radio', {name:'Short', exact:true}).click();
-      await protection.filter({ hasText: /if SOL >/ }).waitFor({ timeout: 45_000 });
+      try { await protection.filter({ hasText: /if SOL >/ }).waitFor({ timeout: 45_000 }); }
+      catch (e) { console.error(await ticket.innerText()); throw e; }
       await page.waitForFunction(() => Number(document.querySelector('.kpi-v')?.textContent?.replace(/[^0-9.]/g, '')) > 0);
       const small = Number((await total.textContent()).replace(/[^0-9.]/g, ''));
       await size.fill('250');
