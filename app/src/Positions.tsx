@@ -70,7 +70,7 @@ export function PhoenixOpen({ conn, children, markets, balances, mark, onDone, o
   if (!open.length) return <Empty title="No open positions" body="Open a trade from the ticket. It shows up here with live PnL." />;
   return (
     <div className="ptable is-phx" role="table" aria-label="Open positions">
-      <div className="prow phead" role="row"><span>Market</span><span>Size</span><span>Entry · Mark</span><span>Perp P&amp;L</span><span>Hedge</span><span className="r">Action</span></div>
+      <div className="prow phead" role="row"><span>Market</span><span>Size</span><span>Entry · Mark</span><span>Perp P&amp;L</span><span>Hedge</span><span>Actions</span></div>
       {open.map((c) => {
         const side = c.size > 0 ? 'long' : 'short';
         const pnl = (mark - c.entry) * c.size;
@@ -84,7 +84,7 @@ export function PhoenixOpen({ conn, children, markets, balances, mark, onDone, o
             <span data-label="Entry · Mark">{price(c.entry)}<small>{price(mark)}</small></span>
             <span data-label="Perp P&L" className={pnl >= 0 ? 'is-up' : 'is-down'}>{mark ? signedUsd(pnl) : "—"}<small>{!mark ? "Waiting for mark" : pnl > 0 ? "Profit" : pnl < 0 ? "Loss" : "Flat"}</small></span>
             <span data-label="Hedge">{m ? <>{usd(held)} payout<small>{m.name}</small></> : <span className="hb-caption">None</span>}</span>
-            <span className="r close-actions">
+            <span className="position-actions close-actions">
               <button className="btn btn-sm" disabled={!!busy} onClick={() => closePosition(c)}>{busy === 'c' + c.index ? <><Spinner /> Closing</> : 'Close perp'}</button>
               {m && held > 0 && status(m, now) === 'trading' && <button className="btn btn-sm btn-ghost" disabled={!!busy} onClick={() => closePosition(c, true)}>Close + sell hedge</button>}
             </span>
@@ -116,7 +116,7 @@ export function Holdings({ conn, markets, balances, paper, onDone, onError }: {
   if (!holdings.length) return <Empty title="No hedge tokens" body="Outcome tokens you hold on pm-AMM appear here: sell them before expiry or claim winners after resolution." />;
   return (
     <div className="ptable is-hold" role="table" aria-label="Hedge tokens">
-      <div className="prow phead" role="row"><span>Market</span><span>Payout if it wins</span><span>Est. hedge P&amp;L</span><span>Status</span><span className="r">Action</span></div>
+      <div className="prow phead" role="row"><span>Market</span><span>Payout if it wins</span><span>Est. hedge P&amp;L</span><span>Status</span><span>Actions</span></div>
       {holdings.map((h) => {
         const st = status(h.market, now);
         const won = (st === 'yes-won' && h.outcome === 'yes') || (st === 'no-won' && h.outcome === 'no');
@@ -133,7 +133,7 @@ export function Holdings({ conn, markets, balances, paper, onDone, onError }: {
               {pnl !== null ? signedUsd(pnl) : '—'}<small>{basis === null ? 'Cost basis unknown' : value === null ? 'No current value' : 'Cost ' + usd(basis)}</small>
             </span>
             <span data-label="Status">{st === 'trading' ? 'Trading until ' + dateTime(h.market.endTs) : st === 'awaiting' ? 'Awaiting resolution' : won ? 'Won · claimable' : 'Expired, no payout'}</span>
-            <span className="r">
+            <span className="position-actions">
               {sellQuote !== null && sellQuote > 0 && <button className="btn btn-sm" disabled={!!busy} onClick={() => sell(h)}>{busy === 's' + h.market.address + h.outcome ? <Spinner /> : null} Sell ≈ {usd(sellQuote)}</button>}
               {won && <button className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => claim(h)}>{busy === 'w' + h.market.address ? <Spinner /> : null} Claim {usd(h.amount / 1e6)}</button>}
             </span>

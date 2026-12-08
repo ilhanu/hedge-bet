@@ -96,7 +96,7 @@ export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fu
     <div className="ptable" role="table" aria-label="Open positions">
       <div className="prow phead" role="row">
         <span role="columnheader">Market</span><span role="columnheader">Size</span><span role="columnheader">Entry · Mark</span>
-        <span role="columnheader">Liq. price</span><span role="columnheader">Perp P&amp;L</span><span role="columnheader">Hedge</span><span role="columnheader" className="r">Action</span>
+        <span role="columnheader">Liq. price</span><span role="columnheader">Perp P&amp;L</span><span role="columnheader">Hedge</span><span role="columnheader">Actions</span>
       </div>
       {live.map((p) => {
         const pnl = mark ? equityPnl(p, mark) : 0;
@@ -115,8 +115,8 @@ export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fu
               title={mark ? 'Includes funding ' + signedUsd(-(p.funding ?? 0)) + (fundNext !== null ? ' · next estimated ' + signedUsd(-fundNext, 3) : '') : 'Waiting for mark'}>
               {mark ? signedUsd(pnl) : '—'}{mark > 0 && <small>{pct(pnl / p.margin, 1)}</small>}
             </span>
-            <span role="cell" data-label="Hedge">{p.hedge ? <>{usd(p.hedge.tokens)} if {strike ? paysLabel(p.side, strike, asset) : p.hedge.outcome.toUpperCase()}<small>{m ? (m.resolved ? 'resolved' : until(m.endTs)) : ''}{value !== null ? ' · worth ' + usd(value) : ''}</small></> : <span className="hb-caption">None</span>}</span>
-            <span role="cell" className="r close-actions">
+            <span role="cell" className="position-hedge" data-label="Hedge">{p.hedge ? <>{usd(p.hedge.tokens)} if {strike ? paysLabel(p.side, strike, asset) : p.hedge.outcome.toUpperCase()}<small>{m ? (m.resolved ? 'resolved' : until(m.endTs)) : ''}{value !== null ? ' · worth ' + usd(value) : ''}</small></> : <span className="hb-caption">None</span>}</span>
+            <span role="cell" className="position-actions close-actions">
               <button className="btn btn-sm" disabled={!!busy} onClick={() => close(p)}>{busy === p.id ? <><Spinner /> Quoting exit…</> : 'Close perp'}</button>
               {m && value !== null && value > 0 && <button className="btn btn-sm btn-ghost" disabled={!!busy} title="Closes the paper perp first, then asks your wallet to approve the hedge sale." onClick={() => close(p, m)}>Close + sell hedge</button>}
             </span>
