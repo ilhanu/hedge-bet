@@ -297,6 +297,24 @@ export function Trade({ active, lotSize, markets, conn, paper, margin, usdc, sol
         <div className="sum-total"><dt>Total</dt><dd>{plan ? usd(upfront(plan)) : '—'}</dd></div>
         </>}
       </dl>
+      <details className="tx-anatomy">
+        <summary>Transaction anatomy</summary>
+        {PAPER_PERPS && <>
+          <strong>This deployment · Solana devnet</strong>
+          <ol>
+            <li>Re-quote the paper perp against the live Phoenix order book.</li>
+            <li>If cover is on, add the compute budget, ensure both outcome token accounts exist, and build a pm-AMM swap with a minimum token output.</li>
+            <li>Simulate the swap, ask for a wallet signature, and confirm on devnet. Record the paper perp after confirmation. With cover off, there is no on-chain transaction.</li>
+          </ol>
+        </>}
+        <strong>{PAPER_PERPS ? 'Separate mainnet implementation · tested on a fork' : 'Mainnet · single Solana v0 transaction'}</strong>
+        <ol>
+          <li>Set the compute budget. Register the isolated Phoenix subaccount if needed, sync it, and move margin into it.</li>
+          <li>Place an immediate-or-cancel perp order with a minimum fill equal to the full size.</li>
+          <li>If covered, ensure the outcome token accounts exist and swap on pm-AMM with a minimum output. If either leg fails, the transaction rolls back.</li>
+        </ol>
+        <p><a href="https://github.com/ilhanu/hedge-bet/blob/main/test/fork/e2e.test.mjs" target="_blank" rel="noreferrer">See the Surfpool fork tests</a> (not live mainnet transactions).</p>
+      </details>
       </details>
       </div>
       </div></div>
