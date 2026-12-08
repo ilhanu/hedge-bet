@@ -38,6 +38,9 @@ function Cell({ v }: { v: number | null }) {
 
 export function TradePreview({ plan, stale }: { plan: Executable | null; stale: boolean }) {
   const asset = useAsset();
+  if (plan?.reduction && !plan.perp.size) return <div className="pv"><strong>Reduce {asset} exposure</strong>
+    <span className="hb-caption">{plan.reduction.size.toPrecision(4)} {asset} at about {price(plan.reduction.price)} · {usd(plan.reduction.fee)} trading fee. Existing hedge tokens stay in your wallet.</span>
+  </div>;
   if (!plan) {
     return (
       <div className="pv is-empty" aria-live="polite">

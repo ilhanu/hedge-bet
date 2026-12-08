@@ -5,6 +5,8 @@ import { usd, signedUsd, price, dateTime } from './format';
 import { walkBook } from './lib/hedge.ts';
 import type { Market } from './lib/plan.ts';
 import type { Child } from './lib/phoenix.ts';
+import { hedgeBasis } from './lib/hedge-basis.ts';
+import type { PaperAccount } from './lib/paper.ts';
 import { phx, trading, pm, sendIxs, SWAP_CU } from './chain';
 import { Empty } from './PaperPositions';
 import { Spinner } from './ui';
@@ -93,8 +95,8 @@ export function PhoenixOpen({ conn, children, markets, balances, mark, onDone, o
   );
 }
 
-export function Holdings({ conn, markets, balances, onDone, onError }: {
-  conn: Connected; markets: Market[]; balances: Balances; onDone: (msg: string, sig: string) => void; onError: (msg: string) => void;
+export function Holdings({ conn, markets, balances, paper, onDone, onError }: {
+  conn: Connected; markets: Market[]; balances: Balances; paper: PaperAccount | null; onDone: (msg: string, sig: string) => void; onError: (msg: string) => void;
 }) {
   const { busy, run } = useRunner(onDone, onError);
   const owner = conn.account.address;
@@ -114,17 +116,25 @@ export function Holdings({ conn, markets, balances, onDone, onError }: {
   if (!holdings.length) return <Empty title="No hedge tokens" body="Outcome tokens you hold on pm-AMM appear here: sell them before expiry or claim winners after resolution." />;
   return (
     <div className="ptable is-hold" role="table" aria-label="Hedge tokens">
-      <div className="prow phead" role="row"><span>Market</span><span>Payout if it wins</span><span>Status</span><span className="r">Action</span></div>
+      <div className="prow phead" role="row"><span>Market</span><span>Payout if it wins</span><span>Est. hedge P&amp;L</span><span>Status</span><span className="r">Action</span></div>
       {holdings.map((h) => {
         const st = status(h.market, now);
         const won = (st === 'yes-won' && h.outcome === 'yes') || (st === 'no-won' && h.outcome === 'no');
+        const sellQuote = st === 'trading' ? pm.quoteSell(h.market, h.outcome, h.amount) / 1e6 : null;
+        const value = st === 'awaiting' ? null : st === 'trading' ? (sellQuote && sellQuote > 0 ? sellQuote : null) : won ? h.amount / 1e6 : 0;
+        const basis = hedgeBasis(paper, h.market.address, h.outcome, h.amount / 1e6);
+        const pnl = value !== null && basis !== null ? value - basis : null;
         return (
           <div className="prow" role="row" key={h.market.address + h.outcome}>
             <span data-label="Market"><b className="out-tag">{h.outcome.toUpperCase()}</b> {h.market.name}</span>
             <span data-label="Payout if it wins">{usd(h.amount / 1e6)}</span>
+            <span data-label="Est. hedge P&L" className={pnl === null ? '' : pnl >= 0 ? 'is-up' : 'is-down'}
+              title="Estimated net sell quote or resolved payout minus the recorded hedge premium. Excludes SOL network fees.">
+              {pnl !== null ? signedUsd(pnl) : '—'}<small>{basis === null ? 'Cost basis unknown' : value === null ? 'No current value' : 'Cost ' + usd(basis)}</small>
+            </span>
             <span data-label="Status">{st === 'trading' ? 'Trading until ' + dateTime(h.market.endTs) : st === 'awaiting' ? 'Awaiting resolution' : won ? 'Won · claimable' : 'Expired, no payout'}</span>
             <span className="r">
-              {st === 'trading' && <button className="btn btn-sm" disabled={!!busy} onClick={() => sell(h)}>{busy === 's' + h.market.address + h.outcome ? <Spinner /> : null} Sell ≈ {usd(pm.quoteSell(h.market, h.outcome, h.amount) / 1e6)}</button>}
+              {sellQuote !== null && sellQuote > 0 && <button className="btn btn-sm" disabled={!!busy} onClick={() => sell(h)}>{busy === 's' + h.market.address + h.outcome ? <Spinner /> : null} Sell ≈ {usd(sellQuote)}</button>}
               {won && <button className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => claim(h)}>{busy === 'w' + h.market.address ? <Spinner /> : null} Claim {usd(h.amount / 1e6)}</button>}
             </span>
           </div>

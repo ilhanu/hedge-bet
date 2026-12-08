@@ -6,8 +6,8 @@ import type { Phoenix } from './phoenix.ts';
 import type { Market } from './discover.ts';
 
 export type { Market };
-export interface Inputs { side: Side; size: number; leverage: number; hedgePct: number; slippageBps: number }
-export interface Executable extends Plan { market: Market | null; amountIn: number; minOut: number; note: string | null }
+export interface Inputs { side: Side; size: number; leverage: number; hedgePct: number; slippageBps: number; offset?: number }
+export interface Executable extends Plan { market: Market | null; amountIn: number; minOut: number; note: string | null; reduction?: { size: number; price: number; fee: number } }
 type MarketRules = Awaited<ReturnType<Phoenix['market']>>;
 type HedgeQuotes = Pick<PmAmm, 'quoteBuy' | 'minOut'>;
 type OrderBounds = { reference: number; ceilingUsd: number; margin: number | null; usdc: number | null };
@@ -73,13 +73,20 @@ export async function makePlan(phx: Pick<Phoenix, 'market' | 'book'>, pm: PmAmm,
 export function planFromBook(mk: MarketRules, book: Book, pm: HedgeQuotes, markets: Market[], input: Inputs, chosen?: string): Executable {
   if (!mk.active) throw new PlanError('perp-paused', 'This Phoenix market is not active right now.');
   if (input.leverage < 1 || input.leverage > mk.maxLeverage) throw new PlanError('leverage', 'Leverage must be 1 to ' + mk.maxLeverage + 'x.');
-  const fill = walkBook(book, input.side, input.size, mk.takerFee, input.slippageBps);
-  if (!fill) throw new PlanError('thin-book', 'Not enough Phoenix liquidity for that size.');
+  const total = walkBook(book, input.side, input.size, mk.takerFee, input.slippageBps);
+  if (!total) throw new PlanError('thin-book', 'Not enough Phoenix liquidity for that size.');
+  const offset = Math.min(input.offset ?? 0, input.size);
+  const prefix = offset > 1e-10 ? walkBook(book, input.side, offset, mk.takerFee, input.slippageBps) : null;
+  const reduction = prefix ? { size: prefix.size, price: prefix.avgPrice, fee: prefix.fee } : undefined;
+  const residual = total.size - (prefix?.size ?? 0);
+  const notional = total.notional - (prefix?.notional ?? 0);
+  const fill = !prefix ? total : { ...total, size: residual > 1e-10 ? residual : 0, notional,
+    fee: total.fee - prefix.fee, avgPrice: residual > 1e-10 ? notional / residual : prefix.avgPrice };
   const margin = marginFor(fill.notional, input.leverage);
   const perp = { ...fill, leverage: input.leverage, margin, liquidation: liquidationEstimate(input.side, fill.avgPrice, input.leverage, mk.maintenanceShare) };
-  const none = (note: string | null): Executable => ({ perp, hedge: null, market: null, amountIn: 0, minOut: 0, note });
+  const none = (note: string | null): Executable => ({ perp, hedge: null, market: null, amountIn: 0, minOut: 0, note, reduction });
 
-  if (input.hedgePct <= 0) return none(null);
+  if (!fill.size || input.hedgePct <= 0) return none(null);
   const list = eligible(markets, input.side, fill.avgPrice, Date.now() / 1000, perp.liquidation);
   const candidates = chosen ? list.filter((m) => m.address === chosen) : list.slice(0, MAX_SUGGESTIONS);
   if (!candidates.length) return none(chosen
@@ -88,7 +95,7 @@ export function planFromBook(mk: MarketRules, book: Book, pm: HedgeQuotes, marke
   for (const market of candidates) {
     const { kind, strike } = market.terms!;
     const outcome = hedgeOutcome(input.side, fill.avgPrice, strike, kind)!;
-    const target = coverageTarget(input.size, fill.avgPrice, strike, input.hedgePct);
+    const target = coverageTarget(fill.size, fill.avgPrice, strike, input.hedgePct);
     const targetOut = Math.ceil(target * 1e6);
     try {
       const amountIn = solveAmountIn((x) => pm.quoteBuy(market, outcome, x), targetOut, quoteBudget(market));
@@ -98,7 +105,7 @@ export function planFromBook(mk: MarketRules, book: Book, pm: HedgeQuotes, marke
       const minOut = pm.minOut(out, input.slippageBps);
       if (!Number.isSafeInteger(minOut) || minOut <= 0 || minOut > out) continue;
       return {
-        perp, market, amountIn, minOut, note: null,
+        perp, market, amountIn, minOut, note: null, reduction,
         hedge: { outcome, kind, strike, endTs: market.endTs, premium: amountIn / 1e6, tokens: out / 1e6, minTokens: minOut / 1e6, target },
       };
     } catch {
@@ -122,7 +129,8 @@ export function orderLimit(mk: MarketRules, book: Book, pm: HedgeQuotes, markets
   if (!first || !capLots) return zero(first ? 'ticket' : 'book');
   const hedged = input.hedgePct > 0;
   const ranked = hedged ? eligible(markets, input.side, first.avgPrice, Date.now() / 1000, liquidationEstimate(input.side, first.avgPrice, input.leverage, mk.maintenanceShare)) : [];
-  const candidates = hedged ? (preferred ? ranked.filter(m => m.address === preferred) : ranked.slice(0, MAX_SUGGESTIONS)) : [null];
+  const hedgeMarkets = preferred ? ranked.filter(m => m.address === preferred) : ranked.slice(0, MAX_SUGGESTIONS);
+  const candidates = hedged ? [...hedgeMarkets, ...((input.offset ?? 0) > 0 ? [null] : [])] : [null];
   let best: OrderLimit | null = null;
   for (const market of candidates) {
     let tokens = Infinity, restricted: OrderLimitReason = 'market';
@@ -144,8 +152,13 @@ export function orderLimit(mk: MarketRules, book: Book, pm: HedgeQuotes, markets
       if (n > capLots) return 'ticket';
       const fill = walkBook(book, input.side, size(n), mk.takerFee, input.slippageBps);
       if (!fill) return 'book';
-      if (margin !== null && marginFor(fill.notional, input.leverage) + fill.fee > margin + 1e-9) return 'margin';
-      if (market?.terms && Math.ceil(coverageTarget(fill.size, fill.avgPrice, market.terms.strike, input.hedgePct) * 1e6) > tokens) return restricted;
+      const offset = Math.min(input.offset ?? 0, fill.size);
+      if (fill.size - offset <= 1e-10) return null;
+      if (hedged && !market) return 'market';
+      const prefix = offset > 0 ? walkBook(book, input.side, offset, mk.takerFee, input.slippageBps) : null;
+      const residual = fill.size - offset, notional = fill.notional - (prefix?.notional ?? 0);
+      if (margin !== null && marginFor(notional, input.leverage) + fill.fee - (prefix?.fee ?? 0) > margin + 1e-9) return 'margin';
+      if (market?.terms && Math.ceil(coverageTarget(residual, notional / residual, market.terms.strike, input.hedgePct) * 1e6) > tokens) return restricted;
       return null;
     };
     // On either side, sweeping more book increases both notional and the loss at an adverse strike.

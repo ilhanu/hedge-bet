@@ -6,8 +6,8 @@ import { DS } from './ds';
 import { usd, usdCompact, price, dateTime, signedUsd, pct } from './format';
 import { makePlan, orderLimit, planFromBook, PlanError, eligible, MAX_SUGGESTIONS, type Executable, type Market, type OrderLimit } from './lib/plan.ts';
 import { hedgeOutcome, sizeFromUsd, upfront, type Side } from './lib/hedge.ts';
-import { checkTriggers } from './lib/paper.ts';
-import { executeOpen, pm } from './chain';
+import { checkTriggers, oppositeSize, reducePaper, type PaperAccount } from './lib/paper.ts';
+import { executeOpen, loadPaper, pm } from './chain';
 import { useAsset, useFeed, useMarketStats, useVenue } from './market';
 import { EXPLORER, PAPER_PERPS, SOL_FAUCET_URL } from './config';
 import { Icon, Spinner } from './ui';
@@ -32,7 +32,8 @@ export function payChance(m: Market, side: Side, entry: number): number | null {
 }
 const chanceText = (c: number | null) => (c === null ? '—' : c < 0.01 ? '<1%' : c > 0.99 ? '>99%' : Math.round(c * 100) + '%');
 
-export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDone, onError, onConnect, onFaucet, faucetBusy, onPlan, inlinePreview }: {
+export function Trade({ active, lotSize, markets, conn, paper, margin, usdc, sol, onDone, onError, onConnect, onFaucet, faucetBusy, onPlan, inlinePreview }: {
+  paper: PaperAccount | null;
   active: boolean; lotSize: number | null; markets: Market[]; conn: Connected | null; margin: number; usdc: number | null; sol: number | null;
   onDone: (msg: string, sig: string | null, child?: number, market?: string, outcome?: string) => void; onError: (msg: string) => void;
   onConnect: () => void; onFaucet: (requestUsdc: boolean) => void; faucetBusy: boolean; onPlan: (p: Executable | null, stale: boolean) => void; inlinePreview: boolean;
@@ -70,9 +71,10 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   const minUsd = ref ? Math.ceil(ref * (lotSize ?? 0) * 100) / 100 : 1;
   const maxUsd = ref ? (asset === "SOL" ? Math.floor(ref * 500) : 30_000) : 0;
   const sizeError = !sizeUsd ? 'Enter a position size.' : !(usdNum > 0) ? 'Enter a valid amount.' : ref && usdNum < minUsd ? 'Minimum size is ' + usd(minUsd) + '.' : ref && usdNum > maxUsd ? 'Maximum size is ' + usdCompact(maxUsd) + '.' : null;
-  const inputs = { side, size, leverage, hedgePct, slippageBps: slippage };
-  const key = side + '|' + size + '|' + leverage + '|' + hedgePct + '|' + slippage + '|' + chosen + '|' + markets.length;
-  const limitKey = [conn?.account.address, margin, usdc, side, leverage, hedgePct, slippage, chosen, markets.length].join('|');
+  const offset = paper ? oppositeSize(paper, side) : 0;
+  const inputs = { side, size, leverage, hedgePct, slippageBps: slippage, offset };
+  const key = side + '|' + size + '|' + leverage + '|' + hedgePct + '|' + slippage + '|' + chosen + '|' + markets.length + '|' + offset;
+  const limitKey = [conn?.account.address, margin, usdc, side, leverage, hedgePct, slippage, chosen, markets.length, offset].join('|');
   const currentLimit = limitAt === limitKey ? limit : null;
   const canUseMax = !!currentLimit?.usd && (hedgePct === 0 || usdc !== null);
 
@@ -112,7 +114,8 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   const visibleChoices = showAll ? choices : choices.slice(0, 4).concat(choices.slice(4).filter((m) => m.address === selected));
   const selectedMarket = markets.find(m => m.address === selected && m.terms) ?? null;
   const marketCards = pickOpen && choices.length ? visibleChoices : selectedMarket ? [selectedMarket] : [];
-  const needMargin = plan ? Math.max(0, plan.perp.margin + plan.perp.fee - margin) : 0;
+  const availableMargin = paper && plan?.reduction ? reducePaper(paper, side, plan.reduction).balance : margin;
+  const needMargin = plan ? Math.max(0, plan.perp.margin + plan.perp.fee - availableMargin) : 0;
   const needUsdc = plan?.hedge && usdc !== null ? Math.max(0, plan.hedge.premium - usdc) : 0;
   // A hedge creates YES/NO token accounts (~0.002 SOL rent each) and pays the fee: block below 0.006 SOL.
   const needSol = !!conn && !!plan?.hedge && sol !== null && sol < 0.006;
@@ -120,10 +123,13 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   const best = f.book ? (side === 'long' ? f.book.asks[0]?.price : f.book.bids[0]?.price) : undefined;
   const estSlip = plan && best ? Math.abs(plan.perp.avgPrice - best) / best : null;
   const tpNum = useTpSl && tp ? Number(tp) : undefined, slNum = useTpSl && sl ? Number(sl) : undefined;
-  const triggerError = plan && useTpSl ? checkTriggers(side, plan.perp.avgPrice, plan.perp.liquidation, tpNum, slNum) : null;
+  const reduceOnly = !!plan?.reduction && !plan.perp.size;
+  const triggerError = plan?.perp.size && useTpSl ? checkTriggers(side, plan.perp.avgPrice, plan.perp.liquidation, tpNum, slNum) : null;
   const chance = plan?.market ? payChance(plan.market, side, plan.perp.avgPrice) : null;
   const lossAtStrike = plan?.hedge ? Math.abs(plan.perp.avgPrice - plan.hedge.strike) * plan.perp.size : 0;
-  const fillText = plan && planKey === key ? usd(plan.perp.notional) + ' estimated exposure' : 'Estimating exposure…';
+  const fillText = plan && planKey === key ? plan.reduction
+    ? 'Closes ' + plan.reduction.size.toPrecision(4) + ' ' + asset + (reduceOnly ? ' · existing hedges stay' : ' · opens ' + usd(plan.perp.notional) + ' opposite')
+    : usd(plan.perp.notional) + ' estimated exposure' : 'Estimating exposure…';
 
   function useMax() {
     if (!currentLimit || !canUseMax) return;
@@ -132,24 +138,31 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
   }
 
   async function open() {
-    if (!conn || !plan || planKey !== key || (hedgePct > 0 && !plan.hedge)) return;
+    if (!conn || !plan || planKey !== key || (hedgePct > 0 && !reduceOnly && !plan.hedge)) return;
     setStage('preparing');
     try {
+      if (PAPER_PERPS && Math.abs(oppositeSize(loadPaper(conn.account.address, asset), side) - offset) > 1e-9)
+        throw new Error('Your paper position changed. Review the refreshed order before trading.');
       const fresh = await makePlan(phx, pm, markets, inputs, plan.market?.address);
       if (hedged && !fresh.hedge) throw new Error((fresh.note ?? 'The hedge is no longer available.') + ' Nothing was executed.');
-      if (fresh.perp.margin + fresh.perp.fee > margin + 1e-9) throw new Error('The refreshed quote exceeds your available margin. Reduce the position size.');
+      if (!PAPER_PERPS && fresh.perp.margin + fresh.perp.fee > margin + 1e-9) throw new Error('The refreshed quote exceeds your available margin. Reduce the position size.');
       if (fresh.hedge && usdc !== null && fresh.hedge.premium > usdc) throw new Error('The refreshed hedge premium exceeds your wallet USDC balance.');
-      const err = useTpSl ? checkTriggers(side, fresh.perp.avgPrice, fresh.perp.liquidation, tpNum, slNum) : null;
+      const err = useTpSl && fresh.perp.size ? checkTriggers(side, fresh.perp.avgPrice, fresh.perp.liquidation, tpNum, slNum) : null;
       if (err) throw new Error(err + ' Nothing was executed.');
-      const { sig, child } = await executeOpen(conn, fresh, (s, sig) => { setStage(s); if (sig) setPendingSig(sig); }, useTpSl ? { tp: tpNum, sl: slNum } : {}, asset);
-      const what = 'Opened ' + asset + ' ' + side + ' ' + usd(fresh.perp.notional) + (PAPER_PERPS ? ' (paper)' : '');
+      const { sig, child, hedgeOnly } = await executeOpen(conn, fresh, (s, sig) => { setStage(s); if (sig) setPendingSig(sig); }, useTpSl ? { tp: tpNum, sl: slNum } : {}, asset);
+      if (hedgeOnly) {
+        onDone('Hedge bought; paper account changed before confirmation. Find the tokens under Hedge tokens.', sig);
+        return;
+      }
+      const what = fresh.reduction ? (fresh.perp.size ? 'Flipped ' + asset + ' to ' + side + ' ' + usd(fresh.perp.notional) : 'Reduced ' + asset + ' by ' + fresh.reduction.size.toPrecision(4) + ' ' + asset) + ' (paper)'
+        : 'Opened ' + asset + ' ' + side + ' ' + usd(fresh.perp.notional) + (PAPER_PERPS ? ' (paper)' : '');
       onDone(fresh.hedge ? what + ' with a ' + usd(fresh.hedge.minTokens) + ' hedge' : what, sig, child, fresh.market?.address, fresh.hedge?.outcome);
     } catch (e) { onError((e as Error).message); }
     finally { setStage(null); setPendingSig(null); refresh(); }
   }
 
-  let cta: { label: string; disabled: boolean; action?: () => void } = { label: (hedged ? 'Open hedged ' : 'Open ') + side, disabled: !plan || planKey !== key || (hedgePct > 0 && !hedged) || !!sizeError || !!triggerError };
-  if (plan && hedgePct > 0 && !hedged) cta = { label: 'No hedge available', disabled: true };
+  let cta: { label: string; disabled: boolean; action?: () => void } = { label: reduceOnly ? 'Reduce position' : plan?.reduction ? 'Flip to ' + side : (hedged ? 'Open hedged ' : 'Open ') + side, disabled: !plan || planKey !== key || (hedgePct > 0 && !hedged && !reduceOnly) || !!sizeError || !!triggerError };
+  if (plan && hedgePct > 0 && !hedged && !reduceOnly) cta = { label: 'No hedge available', disabled: true };
   if (!conn) cta = { label: 'Connect wallet to trade', disabled: false, action: onConnect };
   else if (stage) cta = { label: STAGES[stage] ?? stage + '…', disabled: true };
   else if (needMargin > 0) cta = { label: PAPER_PERPS ? 'Not enough paper margin' : 'Deposit to Phoenix first', disabled: true };
@@ -204,7 +217,7 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
       <fieldset className="ticket-fields" disabled={!!stage}>
       {!sizeError && currentLimit && !(PAPER_PERPS && needUsdc > 0) && size > currentLimit.size + 1e-12 && <p className="fld-hint is-bad" role="status">{currentLimit.usd ? 'Estimated max ' + usd(currentLimit.usd) + ' · limited by ' + LIMIT_LABEL[currentLimit.reason] : 'No size available at these settings · limited by ' + LIMIT_LABEL[currentLimit.reason]}.</p>}
 
-      {hedgePct > 0 && (
+      {hedgePct > 0 && !reduceOnly && (
         <div className="fld">
           <div className="fld-head"><span className="fld-label" id={id("mkt-label")}>Hedge market</span>
             {!pickOpen && (choices.length > 1 || !selected) && <button type="button" className="hm-more" onClick={() => setPickOpen(true)}>Change market</button>}
@@ -269,6 +282,8 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
       <details className="adv details">
       <summary>Order details</summary>
       <dl className="sum">
+        {plan?.reduction && <div><dt>Reduce existing exposure</dt><dd>{plan.reduction.size.toPrecision(4)} {asset}<small>{price(plan.reduction.price)} est. fill · {usd(plan.reduction.fee)} fee</small></dd></div>}
+        {!reduceOnly && <>
         <div><dt>Entry price</dt><dd>{plan ? price(plan.perp.avgPrice) : '—'}</dd></div>
         <div><dt>Liquidation price</dt><dd className="is-liq">{plan ? price(plan.perp.liquidation) : '—'}</dd></div>
         <div><dt>Margin{PAPER_PERPS ? ' (paper)' : ''}</dt><dd>{plan ? usd(plan.perp.margin) : '—'}</dd></div>
@@ -281,6 +296,7 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
         <div><dt>Trading fee</dt><dd>{plan ? usd(plan.perp.fee) : '—'}</dd></div>
         <div title="Phoenix mainnet funding rate, settled hourly on your position"><dt>Funding (per hour)</dt><dd>{plan && stats ? signedUsd(-(side === 'long' ? 1 : -1) * plan.perp.notional * stats.fundingPerHour, 3) : '—'}<small>{stats ? pct(stats.fundingPerHour, 4) + '/h, ' + (stats.fundingPerHour >= 0 ? 'longs pay shorts' : 'shorts pay longs') : ''}</small></dd></div>
         <div className="sum-total"><dt>Total</dt><dd>{plan ? usd(upfront(plan)) : '—'}</dd></div>
+        </>}
       </dl>
       </details>
       </div>
@@ -288,7 +304,7 @@ export function Trade({ active, lotSize, markets, conn, margin, usdc, sol, onDon
       </div></div>
       <div className="ticket-action">
       <button className={'btn btn-cta' + (side === 'short' ? ' is-short' : ' is-long')} disabled={cta.disabled} onClick={cta.action ?? open}>
-        {(stage || faucetBusy) && <Spinner />} {cta.label}{!cta.action && !stage && plan && !cta.disabled ? ' · ' + usd(plan.perp.notional, 0) : ''}
+        {(stage || faucetBusy) && <Spinner />} {cta.label}{!cta.action && !stage && plan && !cta.disabled ? ' · ' + usd(reduceOnly ? plan.reduction!.size * plan.reduction!.price : plan.perp.notional, 0) : ''}
       </button>
       {pendingSig && <p className="msg" role="status"><Spinner /> Sent, waiting for confirmation. <a href={EXPLORER(pendingSig)} target="_blank" rel="noreferrer">View transaction</a></p>}
 

@@ -19,10 +19,39 @@ export interface PaperPosition {
   exitReason?: 'manual' | 'tp' | 'sl' | 'liquidation';
 }
 export interface FundingEvent { t: number; amount: number; rate: number; mark: number } // amount > 0: you paid
-export interface PaperAccount { balance: number; positions: PaperPosition[] }
+export interface PaperAccount { balance: number; positions: PaperPosition[]; detachedHedges?: PaperHedge[] }
 
 export const emptyAccount = (): PaperAccount => ({ balance: START_BALANCE, positions: [] });
 export const open = (a: PaperAccount) => a.positions.filter((p) => p.closedAt === undefined);
+export const oppositeSize = (a: PaperAccount, side: Side) => open(a).reduce((n, p) => n + (p.side === side ? 0 : p.size), 0);
+
+export type PaperReduction = { size: number; price: number; fee: number };
+
+/** Match opposite exposure oldest first. Existing outcome tokens stay in the wallet. */
+export function reducePaper(a: PaperAccount, side: Side, fill: PaperReduction, now = Date.now()): PaperAccount {
+  let left = fill.size, balance = a.balance;
+  const history: PaperPosition[] = [];
+  const positions = a.positions.map(p => {
+    if (left <= 1e-10 || p.closedAt !== undefined || p.side === side) return p;
+    const cut = Math.min(left, p.size);
+    left -= cut;
+    const f = cut / p.size;
+    const portion = (fraction: number) => ({
+      size: p.size * fraction, margin: p.margin * fraction, fee: p.fee * fraction,
+      funding: (p.funding ?? 0) * fraction,
+      fundingEvents: p.fundingEvents?.map(e => ({ ...e, amount: e.amount * fraction })),
+    });
+    const reduced = { ...p, ...portion(f) };
+    const credit = Math.max(0, reduced.margin + equityPnl(reduced, fill.price) - fill.fee * cut / fill.size);
+    balance += credit;
+    const closed: PaperPosition = { ...reduced, closedAt: now, exit: fill.price,
+      pnl: credit - reduced.margin - reduced.fee, exitReason: 'manual' };
+    if (p.size - cut <= 1e-10) return closed;
+    history.push({ ...closed, id: p.id + '-partial-' + now + '-' + a.positions.length, hedge: null });
+    return { ...p, ...portion(1 - f) };
+  });
+  return { ...a, balance, positions: [...positions, ...history] };
+}
 
 export function unrealized(p: PaperPosition, mark: number): number {
   return (mark - p.entry) * p.size * (p.side === 'long' ? 1 : -1);
@@ -70,7 +99,7 @@ export function openPaper(a: PaperAccount, p: Omit<PaperPosition, 'id' | 'opened
   const need = p.margin + p.fee;
   if (need > a.balance + 1e-9) throw new Error('Paper balance too low: need $' + need.toFixed(2) + ', have $' + a.balance.toFixed(2) + '.');
   const pos: PaperPosition = { ...p, id: now.toString(36) + Math.random().toString(36).slice(2, 6), openedAt: now };
-  return { balance: a.balance - need, positions: [...a.positions, pos] };
+  return { ...a, balance: a.balance - need, positions: [...a.positions, pos] };
 }
 
 /** Close at a full taker fill against the current book. Returns null if the book is too thin. */
@@ -81,7 +110,7 @@ export function closePaper(a: PaperAccount, id: string, book: Book, takerFee: nu
   if (!fill) return null;
   const pnl = equityPnl(p, fill.avgPrice) - fill.fee;
   const credit = Math.max(0, p.margin + pnl);
-  return { balance: a.balance + credit, positions: a.positions.map((x) => (x === p ? { ...x, closedAt: now, exit: fill.avgPrice, pnl: credit - p.margin - p.fee, exitReason: reason } : x)) };
+  return { ...a, balance: a.balance + credit, positions: a.positions.map((x) => (x === p ? { ...x, closedAt: now, exit: fill.avgPrice, pnl: credit - p.margin - p.fee, exitReason: reason } : x)) };
 }
 
 /** Which TP/SL a mark price triggers (stop-loss wins if both, conservatively). */
@@ -146,7 +175,7 @@ export function catchUp(a: PaperAccount, candles: CandleLike[], since: number, t
     }
     return p;
   });
-  return { account: changed ? { balance, positions } : a, events };
+  return { account: changed ? { ...a, balance, positions } : a, events };
 }
 
 /** Liquidate positions whose mark crossed the liquidation price: the margin is lost. */

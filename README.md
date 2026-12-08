@@ -114,11 +114,15 @@ at the live price.
 3. Pick side, USD size, leverage and cover. Review margin, liquidation, hedge premium, strike and expiry.
    The suggested market balances pool depth, strike, implied chance and expiry, and must quote the requested cover.
    It isn't necessarily the cheapest. Choose another market or turn cover off if you prefer.
+   In paper mode, an opposite order reduces existing exposure oldest first. Only the excess opens a new lot and can
+   buy a new hedge. Existing hedges remain in the wallet. Same-side lots retain their own entry and triggers.
 4. The app re-quotes the reviewed market without substituting a different contract, then simulates before signing.
 5. **Close perp** leaves the hedge in your wallet. **Close + sell hedge** is available for a tradable
    hedge: on devnet it records the paper exit first, then asks your wallet to approve the hedge sale.
    Cancelling the sale does not reopen the paper perp. On mainnet the combined action is atomic.
    Use **Hedge tokens** to sell a retained hedge or claim after settlement. **Quick start** replays onboarding.
+   Hedge P&L estimates the net sale or resolved payout minus the recorded purchase cost. Missing or ambiguous cost
+   basis (for example, imported tokens) is shown as unknown rather than assuming zero.
 
 Run the read-only browser smoke against the demo or a local preview with
 `CHROME_BIN=/path/to/chromium node test/ui/ticket.mjs https://hedge-bet.vercel.app`.

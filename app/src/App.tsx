@@ -157,7 +157,9 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
   // Markets: the discovery scan is heavy, refresh every minute.
   const held = useCallback(() => {
     if (!owner) return [] as string[];
-    return PAPER_PERPS ? loadPaper(owner, asset).positions.flatMap((x) => (x.hedge ? [x.hedge.market] : [])) : Object.values(loadLinks(owner)).map((l) => l.market);
+    if (!PAPER_PERPS) return Object.values(loadLinks(owner)).map((l) => l.market);
+    const a = loadPaper(owner, asset);
+    return [...a.positions.flatMap(x => x.hedge ? [x.hedge.market] : []), ...(a.detachedHedges ?? []).map(h => h.market)];
   }, [owner]);
   const refreshMarkets = useCallback(async () => {
     try { setMarkets(await loadMarkets([...new Set(held())], asset)); setRpcOk(true); } catch { setRpcOk(false); }
@@ -251,6 +253,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
   const done = (title: string, sig: string | null, child?: number, market?: string, outcome?: string) => {
     if (owner && child !== undefined && market && outcome) saveLink(owner, child, market, outcome as 'yes' | 'no');
     toast({ tone: 'success', title, href: sig ? EXPLORER(sig) : undefined });
+    if (PAPER_PERPS && owner && !sig) { setPaper(loadPaper(owner, asset)); return; }
     refreshAccount(); refreshMarkets();
   };
   const fail = (msg: string) => isRejection({ message: msg })
@@ -298,7 +301,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
   const holdings = holdingsOf(markets, balances);
   const tokenCount = holdings.length;
   const chance = plan?.market ? payChance(plan.market, plan.perp.side, plan.perp.avgPrice) : null;
-  const overlays = plan ? { entry: plan.perp.avgPrice, liquidation: plan.perp.liquidation, strike: plan.hedge?.strike, paysBelow: plan.perp.side === 'long', strikeNote: chance !== null ? Math.round(chance * 100) + '% chance' : undefined } : {};
+  const overlays = plan?.perp.size ? { entry: plan.perp.avgPrice, liquidation: plan.perp.liquidation, strike: plan.hedge?.strike, paysBelow: plan.perp.side === 'long', strikeNote: chance !== null ? Math.round(chance * 100) + '% chance' : undefined } : {};
   const equity = paper && mark ? paper.balance + openPositions(paper).reduce((a, p) => a + p.margin + equityPnl(p, mark), 0) : null;
 
   return (
@@ -364,7 +367,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
               </div>
               {conn && PAPER_PERPS && equity !== null && <span className="hb-caption">{asset} paper equity <b className="num">{usd(equity)}</b></span>}
             </div>
-            <div className="pos-body" role="region" aria-label="Position data" tabIndex={0}>
+            <div className="pos-body">
               {conn && posTab === 'open' && holdings.length > 0 && <div className="pos-hedges">
                 <strong>Hedge balances</strong>
                 {holdings.slice(0, 3).map(h => <button key={h.market.address + h.outcome}
@@ -382,7 +385,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
                   : <PhoenixOpen conn={conn} children={trader?.children ?? []} markets={markets} balances={balances} mark={mark} onDone={done} onError={fail} />
               ) : posTab === 'history' && paper ? <PaperHistory account={paper} />
                 : posTab === 'funding' && paper ? <FundingHistory account={paper} />
-                : <Holdings conn={conn} markets={markets} balances={balances} onDone={done} onError={fail} />}
+                : <Holdings conn={conn} markets={markets} balances={balances} paper={paper} onDone={done} onError={fail} />}
             </div>
           </section>
           {conn && !PAPER_PERPS && trader && (
@@ -400,7 +403,7 @@ function Terminal({ asset, active, conn, restoring, notice, theme, toggleTheme, 
         </div>
 
         <aside className="col-side" id={"ticket-" + asset}>
-          <Trade active={active} lotSize={lotSize} markets={markets} conn={conn} margin={margin} usdc={usdc} sol={sol} onDone={done} onError={fail} onConnect={onConnect}
+          <Trade active={active} lotSize={lotSize} markets={markets} conn={conn} paper={paper} margin={margin} usdc={usdc} sol={sol} onDone={done} onError={fail} onConnect={onConnect}
             onFaucet={getTestUsdc} faucetBusy={faucetBusy} onPlan={setPlan} inlinePreview={!desktop} />
         </aside>
       </main>

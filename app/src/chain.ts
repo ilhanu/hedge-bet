@@ -10,7 +10,7 @@ import { openInstructions, type Executable } from './lib/plan.ts';
 import { discoverMarkets, parseTerms, type Market, type Asset } from './lib/discover.ts';
 import { createFallbackFetch, createFallbackRpc } from './lib/rpc.ts';
 import { createFeed } from './lib/feed.ts';
-import { emptyAccount, openPaper, type PaperAccount } from './lib/paper.ts';
+import { emptyAccount, openPaper, oppositeSize, reducePaper, type PaperAccount } from './lib/paper.ts';
 import { COLLATERAL_MINT, FAUCET_URL, PAPER_PERPS, PHOENIX_RPC_URL, PRIORITY_MICROLAMPORTS, RPC_URLS } from './config';
 import { signTransaction, type Connected } from './wallet';
 
@@ -172,7 +172,7 @@ export const savePaper = (owner: string, a: PaperAccount, asset: Asset = "SOL") 
  * Devnet: the hedge is a real devnet swap; the perp is simulated and only recorded after the
  * swap confirms, so a failed hedge never leaves a dangling perp.
  */
-export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: string, sig?: string) => void, triggers: { tp?: number; sl?: number } = {}, asset: Asset = "SOL"): Promise<{ sig: string | null; child?: number }> {
+export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: string, sig?: string) => void, triggers: { tp?: number; sl?: number } = {}, asset: Asset = "SOL"): Promise<{ sig: string | null; child?: number; hedgeOnly?: boolean }> {
   const owner = c.account.address;
   if (!PAPER_PERPS) {
     if (asset !== "SOL") throw new Error("BTC is only enabled in the devnet demo.");
@@ -180,13 +180,33 @@ export async function executeOpen(c: Connected, plan: Executable, onStage?: (s: 
     return { sig: await sendIxs(c, ixs, 1_200_000, onStage), child };
   }
   const before = loadPaper(owner, asset);
-  openPaper(before, { side: plan.perp.side, size: plan.perp.size, entry: plan.perp.avgPrice, margin: plan.perp.margin, liquidation: plan.perp.liquidation, fee: plan.perp.fee, hedge: null }); // balance check first
+  const { side, size, avgPrice: entry, margin, liquidation, fee } = plan.perp;
+  const totalSize = size + (plan.reduction?.size ?? 0);
+  if (Math.abs(Math.min(totalSize, oppositeSize(before, side)) - (plan.reduction?.size ?? 0)) > 1e-9)
+    throw new Error('Your paper position changed. Review the refreshed order before trading.');
+  const reduce = (a: PaperAccount) => plan.reduction ? reducePaper(a, side, plan.reduction) : a;
+  const position = { side, size, entry, margin, liquidation, fee, hedge: null, ...triggers };
+  if (size > 0) openPaper(reduce(before), position); // verify balance before sending the hedge
+  if (!plan.hedge || !plan.market) {
+    const reduced = reduce(before);
+    savePaper(owner, size > 0 ? openPaper(reduced, position) : reduced, asset);
+    return { sig: null };
+  }
   let sig: string | null = null;
   if (plan.hedge && plan.market) {
     const dir = plan.hedge.outcome === 'yes' ? 'usdcToYes' : 'usdcToNo';
     sig = await sendIxs(c, await pm.buildSwap(owner, plan.market, dir, plan.amountIn, plan.minOut), SWAP_CU, onStage);
   }
   const hedge = plan.hedge && plan.market && sig ? { market: plan.market.address, name: plan.market.name, outcome: plan.hedge.outcome, tokens: plan.hedge.tokens, premium: plan.hedge.premium, sig } : null;
-  savePaper(owner, openPaper(loadPaper(owner, asset), { side: plan.perp.side, size: plan.perp.size, entry: plan.perp.avgPrice, margin: plan.perp.margin, liquidation: plan.perp.liquidation, fee: plan.perp.fee, hedge, ...triggers }), asset);
+  const current = loadPaper(owner, asset);
+  const reduced = reduce(current);
+  // A TP/SL, liquidation or another tab can change the paper account while a wallet prompt is open.
+  // Keep the confirmed token purchase but never book a paper trade against an obsolete position.
+  if (hedge && (Math.abs(Math.min(totalSize, oppositeSize(current, side)) - (plan.reduction?.size ?? 0)) > 1e-9 ||
+    reduced.balance + 1e-9 < margin + fee)) {
+    savePaper(owner, { ...current, detachedHedges: [...(current.detachedHedges ?? []), hedge] }, asset);
+    return { sig, hedgeOnly: true };
+  }
+  savePaper(owner, openPaper(reduced, { ...position, hedge }), asset);
   return { sig };
 }

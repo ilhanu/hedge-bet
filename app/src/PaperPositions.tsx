@@ -87,7 +87,12 @@ export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fu
   }
 
   if (!live.length) return <Empty title="No open positions" body="Open a trade from the ticket. It shows up here with live PnL." />;
+  const exposure = live.reduce((size, p) => size + (p.side === 'long' ? p.size : -p.size), 0);
   return (
+    <>
+    <p className="paper-exposure"><strong>{asset} net exposure:</strong> {Math.abs(exposure) < 1e-10 ? 'Flat' :
+      (exposure > 0 ? 'Long ' : 'Short ') + Math.abs(exposure).toLocaleString('en-US', { maximumFractionDigits: 8 }) + ' ' + asset}
+      {live.length > 1 ? ' · ' + live.length + ' lots' : ''}</p>
     <div className="ptable" role="table" aria-label="Open positions">
       <div className="prow phead" role="row">
         <span role="columnheader">Market</span><span role="columnheader">Size</span><span role="columnheader">Entry · Mark</span>
@@ -117,6 +122,7 @@ export function PaperOpen({ conn, account, markets, balances, mark, takerFee, fu
         );
       })}
     </div>
+    </>
   );
 }
 
